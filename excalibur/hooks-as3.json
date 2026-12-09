@@ -1,0 +1,47 @@
+{
+ "sites": [
+  {"id": "fix-room-header-unknown-region", "op": "insert", "where": "after", "anchor": "^_loc5_ = CustomGameData\\.method_8788\\(",
+   "insert": ["if(_loc5_ == \"UI_Unknown\") { _loc5_ = \"UI_SelectCharacter_Room\"; _loc6_ = null; }"]},
+  {"id": "hook-simulation-rollback", "op": "insert", "where": "before", "anchor": "^_loc4_ = _loc2_ \\?"},
+  {"id": "hook-bot-match-time", "op": "insert", "where": "before", "anchor": "^_loc14_ = _loc16_ \\?"},
+  {"id": "hook-replay-end-match-time", "op": "insert", "where": "before", "anchor": "^_loc8_ = _loc2_ \\?"},
+  {"id": "hook-bot-mode-state", "op": "insert", "where": "before", "anchor": "^return param1;$"},
+  {"id": "hook-mode-rules-class", "op": "insert", "where": "before", "anchor": "^if\\(var_1745 == null\\)$"},
+  {"id": "hook-pause-menu-pausing", "op": "replace", "anchor": "^owner\\.BeginStatePause\\(\\);$",
+   "insert": ["if(Hooks.pauseMenuPausing.fireUntilHandled1(owner))", "{", "   owner.mGameStateBeforePause = 0;", "}", "else", "{", "   owner.BeginStatePause();", "}"],
+   "imports": ["bh.platform.Hooks"]},
+  {"id": "fix-multikeyboard-read-early-skip", "op": "replace", "anchor": "^TickRawKeyboards\\(\\);$",
+   "insert": ["if(!RawKeyboards.early)", "{", "   TickRawKeyboards();", "}"],
+   "imports": ["bh.platform.RawKeyboards"]},
+  {"id": "fix-carry-hit-priority", "op": "wrap", "anchor": "^if\\(_loc5_\\.powerType\\.var_9110 && !_loc14_\\.powerType\\.var_9110\\)$",
+   "cond": "HitPriority.related(_loc5_, _loc14_)", "imports": ["bh.platform.HitPriority"]},
+  {"id": "fix-p2p-player-names-legend", "op": "wrap", "anchor": "^if\\(owner\\.mGameState == 64 && \\(owner\\.mCustomGameData\\.var_6590 == null",
+   "cond": "!P2PSession.active", "imports": ["bh.platform.net.P2PSession"]},
+  {"id": "fix-p2p-player-names-weapon", "op": "wrap", "anchor": "^if\\(_loc11_ != null && owner\\.mGameState == 64\\)$",
+   "cond": "!P2PSession.active", "imports": ["bh.platform.net.P2PSession"]},
+  {"id": "fix-guild-notice-unfiltered", "op": "insert", "where": "after", "anchor": "^mMotd = ScreenChatBox\\.ProfanityFilter\\(param1,false\\);$",
+   "insert": ["mMotd = GuildTexts.notice(mMotd, param1);"], "imports": ["bh.platform.GuildTexts"]}
+ ],
+ "mods": [
+  {"id": "mod-offline_switch-0", "op": "insert", "where": "after", "anchor": "^GameApp\\.startup\\(\\);$",
+   "insert": ["{{_-z3i._-a5J}} = {{_-z3i._-i15}} == null;", "{{_-T3u._-91R}} = true;"]},
+  {"id": "mod-offline_switch-1", "where": "start",
+   "insert": ["if({{_-z3i._-a5J}}) return;"]},
+  {"id": "mod-offline_switch-2", "where": "start",
+   "insert": ["if({{_-T3u._-91R}}) return false;"]}
+ ],
+ "layer": [
+  {"id": "port-p2p-peer-guard", "file": "bh/platform/net/P2PSession.as", "where": "after",
+   "anchor": "^peer\\.addresses = addresses;$",
+   "insert": ["for each(var guardAddress:String in addresses) NetGuard.allowPeer(guardAddress,port);"],
+   "imports": ["port.runtime.net.NetGuard"]},
+  {"id": "port-p2p-reply-guard", "file": "bh/platform/net/P2PSession.as", "where": "after",
+   "anchor": "^receivedCount\\+\\+;$",
+   "insert": ["if(srcAddress != null) NetGuard.allowPeer(srcAddress,srcPort);"],
+   "imports": ["port.runtime.net.NetGuard"]},
+  {"id": "port-turn-server-guard", "file": "bh/platform/net/TurnClient.as", "where": "before", "optional": true,
+   "anchor": "^sendBytes\\(bytes,to,serverPort\\);$",
+   "insert": ["NetGuard.allowPeer(to,serverPort);"],
+   "imports": ["port.runtime.net.NetGuard"]}
+ ]
+}

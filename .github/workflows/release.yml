@@ -1,0 +1,38 @@
+name: Release
+
+on:
+  push:
+    branches: [engine]
+    paths:
+      - "port/**"
+      - "tools/**"
+      - "excalibur/**"
+      - "client/**"
+      - "src/**"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: excalibur-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: [self-hosted, windows, excalibur]
+    steps:
+      - name: Build and publish Excalibur
+        shell: powershell -NoProfile -ExecutionPolicy Bypass -Command ". '{0}'"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENGINE: ${{ vars.EXCALIBUR_ENGINE_DIR }}
+          SERVER: ${{ vars.EXCALIBUR_SERVER }}
+        run: |
+          if (-not $env:ENGINE) { Write-Error "set EXCALIBUR_ENGINE_DIR to the engine checkout on this runner"; exit 1 }
+          Set-Location $env:ENGINE
+          $server = @()
+          if ($env:SERVER) { $server = @("--server", $env:SERVER) }
+          python tools/player_release.py --product excalibur --publish --repo ${{ github.repository }} @server
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
