@@ -66,8 +66,8 @@ def rewrite_tool(text: str, target: Path, version: str) -> str:
     out = out_dir(version)
     for folder in ("bh-raw-game", "bh-port-engine-openfl", "excalibur-engine-workspace"):
         text = text.replace(f'ROOT.parent / "{folder}"', f'Path(r"{out / folder}")')
-    text = text.replace('ROOT.parent / "build" / "excalibur-engine"',
-                        f'Path(r"{out / "excalibur-engine"}")')
+    engine_out = out / "excalibur-engine"
+    text = text.replace('ROOT.parent / "build" / "excalibur-engine"', f'Path(r"{engine_out}")')
     text = text.replace('"build" / "port-heaps"', f'"build" / "port-heaps-{version}"')
     text = text.replace('"build" / "game-test" / "port"', f'"build" / "game-test" / "port-{version}"')
     text = text.replace('"build" / "excalibur"', f'"build" / "excalibur-{version}"')
