@@ -39,6 +39,22 @@ python tools/player_release.py --product excalibur
 
 ## Releases
 
+### Preparing a new Steam patch
+
+In the launcher, open **Server > Game updates (developer)** and select this engine source
+repository if it was not found automatically. **Analyze game update** compares the selected
+supported Excalibur install with Steam, extracts Game/Init tables and writes local protocol
+reports. Review same-name seasonal table variants and network diffs before using
+**Apply game tables** on the local hosted server.
+
+Port the client hooks, symbol/packet maps, conversion metadata and any changed server
+packet layouts. Update the client version constants and commit the reviewed sources.
+**Build and publish release** checks the analyzed SWF and archives against the build inputs,
+builds the player kit, pushes committed main/engine/server sources and publishes both ZIPs
+and excalibur.json to your configured GitHub repository. Players then receive Update.
+The build still needs the toolchain and local conversion outputs described above.
+Local snapshots and protocol diffs contain game code and stay outside published sources.
+
 Releases are built on your own PC, because they need your Brawlhalla install and the data the converter made from it,
 which never leave it. Both branches have a GitHub Actions workflow (`.github/workflows/release.yml`) that runs on a self-hosted runner there:
 every push that changes the source, or a manual run from the Actions tab, builds the release with

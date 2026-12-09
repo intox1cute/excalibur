@@ -1,0 +1,150 @@
+"""Build and publish a reviewed game update from committed Excalibur sources."""
+from __future__ import annotations
+
+import argparse
+import ast
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools import player_kit, player_release, pins, prepare_update
+
+
+def run(args: list[str], cwd: Path = ROOT, env: dict | None = None) -> str:
+    result = subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if result.returncode:
+        raise ValueError(f"{args[0]} failed: {result.stderr.strip() or result.stdout.strip()}")
+    return result.stdout.strip()
+
+
+def require_clean(repo: Path) -> None:
+    if run(["git", "status", "--porcelain"], repo):
+        raise ValueError(f"Commit the reviewed source changes in {repo} before publishing.")
+
+
+def require_origin(repo: Path, expected: str) -> None:
+    url = run(["git", "remote", "get-url", "origin"], repo)
+    actual = url.removesuffix(".git").removesuffix("/").casefold()
+    allowed = {f"https://github.com/{expected}".casefold(), f"git@github.com:{expected}".casefold()}
+    if actual not in allowed:
+        raise ValueError(f"{repo}: origin must point to {expected}.")
+
+
+def configured_version(path: Path) -> str:
+    for node in ast.parse(path.read_bytes()).body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "VERSION" for t in node.targets):
+            return ast.literal_eval(node.value)
+    raise ValueError(f"No VERSION constant in {path}.")
+
+
+def preflight(report: Path) -> tuple[str, Path, Path]:
+    doc = json.loads((report / "protocol.json").read_bytes())
+    wanted = doc["steam_sha256"]
+    snapshot = report / "snapshot" / "steam.swf"
+    if prepare_update.digest(snapshot) != wanted:
+        raise ValueError("The analyzed Steam snapshot changed. Run analysis again.")
+    version = player_kit.VERSION
+    swf = ROOT / "versions" / version / "BrawlhallaAir.swf"
+    if not swf.exists() or prepare_update.digest(swf) != wanted:
+        raise ValueError(f"The build is still configured for {version}. Prepare versions/<version>, symbol/packet maps, hooks and conversion metadata for the analyzed patch, then update VERSION in tools/player_kit.py and tools/player_engine.py.")
+    for name in ("Game.swz", "Init.swz"):
+        archive = swf.parent / name
+        if not archive.exists() or prepare_update.digest(archive) != prepare_update.digest(snapshot.parent / name):
+            raise ValueError(f"versions/{version}/{name} differs from the analyzed patch.")
+    if configured_version(ROOT / "tools" / "player_engine.py") != version:
+        raise ValueError("tools/player_engine.py and tools/player_kit.py must target the same game version.")
+    for suffix, key in ((".json", "input_sha256"), (".packets.json", "swf_sha256")):
+        path = ROOT / "client" / "symbols" / (version + suffix)
+        if json.loads(path.read_bytes()).get(key) != wanted:
+            raise ValueError(f"{path} does not describe the analyzed patch.")
+    fields = pins.pins()
+    layer, server = Path(fields["repo"]), Path(fields["server-repo"])
+    if run(["git", "rev-parse", fields["branch"]], layer) != run(["git", "rev-parse", "HEAD"], layer):
+        raise ValueError("Check out the layer's release branch before publishing.")
+    if os.environ.get("EXCALIBUR_LAYER_COMMIT") or os.environ.get("EXCALIBUR_SERVER_COMMIT"):
+        raise ValueError("Clear commit pin overrides before publishing the current branches.")
+    for repo in (ROOT, layer, server):
+        require_clean(repo)
+    return wanted, layer, server
+
+
+def publish(report: Path) -> None:
+    wanted, layer, server = preflight(report)
+    repo = player_release.repos().get("excalibur", "")
+    if len(repo.split("/")) != 2:
+        raise ValueError("Configure the Excalibur release repository in tools/release_repos.json.")
+    owner = repo.split("/")[0]
+    require_origin(ROOT, repo)
+    require_origin(layer, repo)
+    require_origin(server, owner + "/excalibur-server")
+    gh = shutil.which("gh") or str(ROOT / "build" / "github-cli" / "bin" / "gh.exe")
+    if not Path(gh).is_file():
+        raise ValueError("Install GitHub CLI (gh) before publishing.")
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
+    if not env.get("GH_TOKEN") and not env.get("GITHUB_TOKEN"):
+        request = f"protocol=https\nhost=github.com\nusername={owner}\n\n"
+        result = subprocess.run(["git", "credential", "fill"], input=request, text=True, capture_output=True, env=env)
+        credentials = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+        if result.returncode or not credentials.get("password"):
+            raise ValueError(f"Sign in to GitHub as {owner} using Git Credential Manager or gh auth login.")
+        env["GH_TOKEN"] = credentials["password"]
+    if run([gh, "api", "user", "--jq", ".login"], env=env).casefold() != owner.casefold():
+        raise ValueError(f"Sign in to GitHub as {owner} before publishing.")
+    env["PATH"] = str(Path(gh).parent) + os.pathsep + env.get("PATH", "")
+    os.environ["PATH"] = env["PATH"]
+    if env.get("GH_TOKEN"):
+        os.environ["GH_TOKEN"] = env["GH_TOKEN"]
+    name = player_release.next_release(repo, "excalibur", player_release.head(ROOT))
+    print(f"Building reviewed client and server release {name}...", flush=True)
+    result = subprocess.run([sys.executable, "-u", str(ROOT / "tools" / "player_release.py"),
+                             "--product", "excalibur", "--release", name], cwd=ROOT, env=env)
+    if result.returncode:
+        raise ValueError("The release build failed. Resolve the build error before publishing.")
+    folder = player_release.OUT / ("excalibur-" + name)
+    manifest_path = folder / "excalibur.json"
+    manifest = json.loads(manifest_path.read_bytes())
+    if manifest.get("swf_sha256") != wanted:
+        raise ValueError("The built client does not target the analyzed Steam patch.")
+    for asset in (manifest, manifest["server_package"]):
+        path = folder / asset["asset"]
+        if path.name != asset["asset"] or path.stat().st_size != asset["size"] or prepare_update.digest(path) != asset["sha256"]:
+            raise ValueError("Release asset validation failed.")
+    for source in (ROOT, layer, server):
+        require_clean(source)
+    print("Pushing committed layer, engine and server sources...", flush=True)
+    git = ["git", "-c", f"credential.username={owner}"]
+    run(git + ["fetch", "--no-tags", str(layer), "HEAD"], env=env)
+    run(git + ["push", "--atomic", "origin", "HEAD:refs/heads/engine", "FETCH_HEAD:refs/heads/main"], env=env)
+    run(git + ["push", "origin", "HEAD:refs/heads/main"], cwd=server, env=env)
+    notes = folder / "notes.txt"
+    notes.write_text(f"Excalibur for Brawlhalla {player_kit.VERSION}.\n\n"
+                     + f"Sources: {player_release.sources_key('excalibur', manifest['server'])}\n", "utf-8")
+    print("Publishing the client kit, server package and manifest...", flush=True)
+    run([gh, "release", "create", "excalibur-" + name, str(folder / manifest["asset"]),
+         str(folder / manifest["server_package"]["asset"]), str(manifest_path), "--repo", repo,
+         "--target", run(["git", "rev-parse", "HEAD"]), "--title", f"Excalibur for Brawlhalla {player_kit.VERSION}",
+         "--notes-file", str(notes)], env=env)
+    url = f"https://github.com/{repo}/releases/tag/excalibur-{name}"
+    (report / "published.json").write_text(json.dumps({"release": name, "url": url}, indent=2) + "\n", "utf-8")
+    print("Published " + url, flush=True)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--report", type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        publish(args.report.resolve(strict=True))
+    except (OSError, ValueError, KeyError, player_kit.KitError) as error:
+        print(f"Release preparation stopped: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
