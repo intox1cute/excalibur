@@ -46,6 +46,7 @@ if str(ROOT) not in sys.path:
 from tools import excalibur_export, port_base
 
 LAUNCHER_SRC = ROOT / "port" / "tools" / "steam-launcher" / "launcher.c"
+LAUNCHER_ICON = LAUNCHER_SRC.with_name("Excalibur.ico")
 STUB = ROOT / "build" / "steam-launcher" / "Brawlhalla.exe"
 BRIDGE_SRC = "src/platform/native/discord_bridge.cpp"
 BRIDGE_EXE = "ExcaliburDiscord.exe"
@@ -66,7 +67,6 @@ ENGINE = "excalibur-engine"
 MARKER = "excalibur-engine.json"
 ENGINE_DIRS = ("bin", "bin-vulkan")
 OWNER_FOLDERS = (Path("E:/SteamLibrary/steamapps/common/Brawlhalla"), Path("E:/Excalibur/Brawlhalla-10.11"))
-VCVARS = Path("C:/Program Files/Microsoft Visual Studio/18/Community/VC/Auxiliary/Build/vcvars64.bat")
 
 
 class InstallError(Exception):
@@ -122,12 +122,14 @@ def build_stub() -> Path:
         raise InstallError(f"no HashLink 1.15 build in {HL_LIB.parent} (python tools/port_hashlink_build.py)")
     vm = [VM_SRC] + [HL_SRC / name for name in HL_VM]
     stamp = STUB.parent / "stub.stamp"
-    key = hashlib.sha256(LAUNCHER_SRC.read_bytes() + source + b"".join(p.read_bytes() for p in vm)
+    key = hashlib.sha256(LAUNCHER_SRC.read_bytes() + LAUNCHER_ICON.read_bytes() + source + b"".join(p.read_bytes() for p in vm)
                          + HL_LIB.read_bytes()).hexdigest()
     if STUB.exists() and VM_DLL.exists() and stamp.exists() and stamp.read_text(encoding="ascii") == key:
         return STUB
-    if not VCVARS.exists():
-        raise InstallError(f"no MSVC ({VCVARS})")
+    from tools.port_native_build import find_vcvars
+    vcvars = find_vcvars()
+    if vcvars is None:
+        raise InstallError("Install Visual Studio Build Tools with the C++ desktop workload")
     bridge.write_bytes(source)
     for old in (STUB, VM_DLL):
         old.unlink(missing_ok=True)
@@ -136,99 +138,22 @@ def build_stub() -> Path:
     vm_dir.mkdir(exist_ok=True)
     exe_dir.mkdir(exist_ok=True)
     bat = STUB.parent / "build.bat"
-    bat.write_text(f'@call "{VCVARS}" >nul\r\n'
+    ico = STUB.parent / "Excalibur.ico"
+    shutil.copy2(LAUNCHER_ICON, ico)
+    resource = STUB.parent / "excalibur.rc"
+    resource.write_text('1 ICON "Excalibur.ico"\n', encoding="ascii")
+    bat.write_text(f'@call "{vcvars}" >nul\r\n'
+                   '@rc /nologo excalibur.rc || exit /b 1\r\n'
                    f'@cl /nologo /O2 /W1 /MD /LD /DUNICODE /D_UNICODE /DWIN32 /DNDEBUG /I"{HL_SRC}" {vm_files} '
                    f'/Fo"{vm_dir}\\\\" /Fe"{VM_DLL}" /link "{HL_LIB}" user32.lib ws2_32.lib || exit /b 1\r\n'
                    f'@cl /nologo /O1 /W3 /MT /EHsc /std:c++17 /DUNICODE /D_UNICODE /DEXCALIBUR_BRIDGE_EMBEDDED '
-                   f'"{LAUNCHER_SRC}" "{bridge}" /Fo"{exe_dir}\\\\" /Fe"{STUB}" /link /SUBSYSTEM:WINDOWS user32.lib '
+                   f'"{LAUNCHER_SRC}" "{bridge}" excalibur.res /Fo"{exe_dir}\\\\" /Fe"{STUB}" /link /SUBSYSTEM:WINDOWS user32.lib '
                    f'kernel32.lib shell32.lib advapi32.lib\r\n', encoding="ascii")
     out = subprocess.run(["cmd", "/c", str(bat)], capture_output=True, text=True, cwd=STUB.parent)
     if out.returncode != 0 or not STUB.exists() or not VM_DLL.exists():
         raise InstallError(f"cl failed:\n{out.stdout}\n{out.stderr}")
     stamp.write_text(key, encoding="ascii")
     return STUB
-
-
-ICON_HUE = 0.0
-
-
-def recolor_icon(image: bytes, hue: float = ICON_HUE) -> bytes:
-    import colorsys
-    if len(image) < 40 or image[:4] == b"\x89PNG" or int.from_bytes(image[14:16], "little") != 32:
-        return image
-    header = int.from_bytes(image[0:4], "little")
-    width = int.from_bytes(image[4:8], "little", signed=True)
-    height = int.from_bytes(image[8:12], "little", signed=True) // 2
-    out = bytearray(image)
-    for i in range(header, header + 4 * abs(width) * abs(height), 4):
-        b, g, r = out[i], out[i + 1], out[i + 2]
-        if r == g == b:
-            continue
-        _, s, v = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
-        out[i + 2], out[i + 1], out[i] = (round(c * 255) for c in colorsys.hsv_to_rgb(hue, s, v))
-    return bytes(out)
-
-
-def copy_icon(original: Path, target: Path) -> bool:
-    import ctypes
-    from ctypes import wintypes
-    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    k32.LoadLibraryExW.restype = wintypes.HMODULE
-    k32.FindResourceW.restype = wintypes.HANDLE
-    k32.FindResourceW.argtypes = [wintypes.HMODULE, ctypes.c_void_p, ctypes.c_void_p]
-    k32.LoadResource.restype = wintypes.HANDLE
-    k32.LoadResource.argtypes = [wintypes.HMODULE, wintypes.HANDLE]
-    k32.LockResource.restype = ctypes.c_void_p
-    k32.LockResource.argtypes = [wintypes.HANDLE]
-    k32.SizeofResource.argtypes = [wintypes.HMODULE, wintypes.HANDLE]
-    k32.BeginUpdateResourceW.restype = wintypes.HANDLE
-    k32.UpdateResourceW.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p, wintypes.WORD, ctypes.c_void_p,
-                                    wintypes.DWORD]
-    k32.EndUpdateResourceW.argtypes = [wintypes.HANDLE, wintypes.BOOL]
-    k32.FreeLibrary.argtypes = [wintypes.HMODULE]
-    k32.LoadLibraryExW.argtypes = [wintypes.LPCWSTR, wintypes.HANDLE, wintypes.DWORD]
-    k32.BeginUpdateResourceW.argtypes = [wintypes.LPCWSTR, wintypes.BOOL]
-    enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMODULE, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)
-    k32.EnumResourceNamesW.argtypes = [wintypes.HMODULE, ctypes.c_void_p, enum_proc, ctypes.c_void_p]
-    RT_ICON, RT_GROUP_ICON = 3, 14
-    module = k32.LoadLibraryExW(str(original), None, 0x2 | 0x20)
-    if not module:
-        return False
-    try:
-        names: list = []
-        callback = enum_proc(lambda h, t, name, p: names.append(name) or False)
-        k32.EnumResourceNamesW(module, ctypes.c_void_p(RT_GROUP_ICON), callback, None)
-        if not names:
-            return False
-
-        def data(name, kind) -> bytes | None:
-            found = k32.FindResourceW(module, ctypes.c_void_p(name), ctypes.c_void_p(kind))
-            if not found:
-                return None
-            return ctypes.string_at(k32.LockResource(k32.LoadResource(module, found)), k32.SizeofResource(module, found))
-
-        group = data(names[0], RT_GROUP_ICON)
-        if group is None or len(group) < 6:
-            return False
-        count = int.from_bytes(group[4:6], "little")
-        images = []
-        for i in range(count):
-            entry = group[6 + 14 * i: 6 + 14 * (i + 1)]
-            icon_id = int.from_bytes(entry[12:14], "little")
-            image = data(icon_id, RT_ICON)
-            if image is not None:
-                images.append((icon_id, recolor_icon(image)))
-    finally:
-        k32.FreeLibrary(module)
-    update = k32.BeginUpdateResourceW(str(target), False)
-    if not update:
-        return False
-    for icon_id, image in images:
-        buf = ctypes.create_string_buffer(image, len(image))
-        k32.UpdateResourceW(update, ctypes.c_void_p(RT_ICON), ctypes.c_void_p(icon_id), 0, buf, len(image))
-    buf = ctypes.create_string_buffer(group, len(group))
-    k32.UpdateResourceW(update, ctypes.c_void_p(RT_GROUP_ICON), ctypes.c_void_p(1), 0, buf, len(group))
-    return bool(k32.EndUpdateResourceW(update, False))
 
 
 TAIL = b"BFEN"
@@ -723,7 +648,6 @@ def install(game: Path, source: Path, owner_folder: bool = False, engine_at: Pat
     placed(game, marker, engine)
     new = game / (EXE + ".excalibur-new")
     shutil.copy2(stub, new)
-    icon = copy_icon(backup, new)
     set_tail(new, engine if outside(game, engine) else None)
     stub_hash = sha256(new)
     if (engine / "bin" / "vulkan").is_dir():
@@ -731,7 +655,7 @@ def install(game: Path, source: Path, owner_folder: bool = False, engine_at: Pat
     os.replace(new, game / EXE)
     history = [h for h in marker.get("stub_history", []) + [marker.get("stub_sha256")] if h][-10:]
     marker.pop("original", None)
-    marker.update({"stub_sha256": stub_hash, "stub_history": history, "discord_bridge": True, "icon": icon,
+    marker.update({"stub_sha256": stub_hash, "stub_history": history, "discord_bridge": True, "icon": True,
                    "engine_from": str(source), "installed": time.strftime("%Y-%m-%d %H:%M:%S"),
                    "version": excalibur_export_version(source)})
     marker_path(game, engine).write_text(json.dumps(marker, indent=1) + "\n", encoding="utf-8")
@@ -766,7 +690,6 @@ def restore_launcher(game: Path, owner_folder: bool = False) -> str | None:
     stub = build_stub()
     new = game / (EXE + ".excalibur-new")
     shutil.copy2(stub, new)
-    icon = copy_icon(backup, new)
     set_tail(new, engine if outside(game, engine) else None)
     stub_hash = sha256(new)
     vulkan = engine / "bin" / "vulkan"
@@ -775,7 +698,7 @@ def restore_launcher(game: Path, owner_folder: bool = False) -> str | None:
     os.replace(new, game / EXE)
     history = [h for h in marker.get("stub_history", []) + [marker.get("stub_sha256")] if h][-10:]
     chosen = marker.pop("original", None)
-    marker.update({"stub_sha256": stub_hash, "stub_history": history, "icon": icon})
+    marker.update({"stub_sha256": stub_hash, "stub_history": history, "icon": True})
     marker_path(game, engine).write_text(json.dumps(marker, indent=1) + "\n", encoding="utf-8")
     if chosen:
         return f"{EXE} is Excalibur's launcher again"
