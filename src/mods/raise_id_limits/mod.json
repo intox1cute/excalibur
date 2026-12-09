@@ -1,0 +1,52 @@
+{
+  "name": "raise_id_limits",
+  "description": "Raises the colour scheme ID limit to 1024 and the taunt ID limit to 1023 so mods can add more.",
+  "block": "@document",
+  "patches": [
+    {
+      "class": "block-11/_-o5N.class.asasm",
+      "method": "trait:_-S6f",
+      "after": "^pushuint\\s+160$",
+      "insert": [
+        "pop",
+        "pushuint 1024"
+      ]
+    },
+    {
+      "class": "block-11/_-2A.class.asasm",
+      "method": "trait:_-Ya",
+      "after": "^pushuint\\s+447$",
+      "insert": [
+        "pop",
+        "pushuint 1023"
+      ]
+    },
+    {
+      "class": "block-11/_-t25.class.asasm",
+      "method": "trait:_-M67",
+      "after": "^pushbyte\\s+127$",
+      "insert": [
+        "pop",
+        "pushuint 1023"
+      ]
+    },
+    {
+      "class": "block-11/_-B6j.class.asasm",
+      "method": "trait:_-X17",
+      "after": "^pushuint\\s+255$",
+      "insert": [
+        "pop",
+        "pushuint 1023"
+      ]
+    },
+    {
+      "class": "block-11/_-K39.class.asasm",
+      "method": "trait:_-g4D",
+      "after": "^pushbyte\\s+63$",
+      "insert": [
+        "pop",
+        "pushuint 1023"
+      ]
+    }
+  ]
+}

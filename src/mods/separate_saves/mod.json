@@ -1,0 +1,142 @@
+{
+  "name": "separate_saves",
+  "description": "Keeps Excalibur's settings, profile and downloaded files apart from the official game's.",
+  "block": "@document",
+  "patches": [
+    {
+      "class": "block-11/_-z3i.class.asasm",
+      "method": "trait:_-35A",
+      "after": "^pushstring\\s+\"sbSavedGameData\"$",
+      "insert": [
+        "pop",
+        "pushstring \"excalibur_sbSavedGameData\""
+      ]
+    },
+    {
+      "class": "block-11/_-5T.class.asasm",
+      "method": "trait:Init",
+      "after": "^pushstring\\s+\"bhProfileData\"$",
+      "insert": [
+        "pop",
+        "pushstring \"excalibur_bhProfileData\""
+      ]
+    },
+    {
+      "class": "block-11/_-63d.class.asasm",
+      "method": "trait:_-fk",
+      "after": "^pushstring\\s+\"bhKeybinds\"$",
+      "insert": [
+        "pop",
+        "pushstring \"excalibur_bhKeybinds\""
+      ]
+    },
+    {
+      "class": "block-11/_-63d.class.asasm",
+      "method": "trait:_-41c",
+      "after": "^pushstring\\s+\"bhKeybinds\"$",
+      "insert": [
+        "pop",
+        "pushstring \"excalibur_bhKeybinds\""
+      ]
+    },
+    {
+      "class": "block-11/_-63d.class.asasm",
+      "method": "trait:_-Z1m",
+      "after": "^pushstring\\s+\"sbSavedData\"$",
+      "insert": [
+        "pop",
+        "pushstring \"excalibur_sbSavedData\""
+      ]
+    },
+    {
+      "class": "block-11/_-Q1Q.class.asasm",
+      "method": "trait:_-E2R",
+      "after": "^getproperty\\s+QName\\(PackageNamespace\\(\"\"(?:, \"#\\d+\")?\\), \"applicationStorageDirectory\"\\)$",
+      "insert": [
+        "pushstring \"Excalibur\"",
+        "callproperty QName(PackageNamespace(\"\"), \"resolvePath\"), 1"
+      ],
+      "maxstack": 5
+    },
+    {
+      "class": "block-11/_-c5O.class.asasm",
+      "method": "trait:_-94C",
+      "after": "^getproperty\\s+QName\\(PackageNamespace\\(\"\"(?:, \"#\\d+\")?\\), \"applicationStorageDirectory\"\\)$",
+      "insert": [
+        "pushstring \"Excalibur\"",
+        "callproperty QName(PackageNamespace(\"\"), \"resolvePath\"), 1"
+      ],
+      "maxstack": 6
+    },
+    {
+      "class": "block-11/_-c5O.class.asasm",
+      "method": "trait:_-d1Z",
+      "after": "^getproperty\\s+QName\\(PackageNamespace\\(\"\"(?:, \"#\\d+\")?\\), \"applicationStorageDirectory\"\\)$",
+      "insert": [
+        "pushstring \"Excalibur\"",
+        "callproperty QName(PackageNamespace(\"\"), \"resolvePath\"), 1"
+      ],
+      "maxstack": 4
+    },
+    {
+      "class": "block-11/_-c5O.class.asasm",
+      "method": "trait:_-L3f",
+      "after": "^getproperty\\s+QName\\(PackageNamespace\\(\"\"(?:, \"#\\d+\")?\\), \"applicationStorageDirectory\"\\)$",
+      "insert": [
+        "pushstring \"Excalibur\"",
+        "callproperty QName(PackageNamespace(\"\"), \"resolvePath\"), 1"
+      ],
+      "maxstack": 5
+    },
+    {
+      "class": "block-11/_-c5O.class.asasm",
+      "method": "trait:_-659",
+      "after": "^getproperty\\s+QName\\(PackageNamespace\\(\"\"(?:, \"#\\d+\")?\\), \"applicationStorageDirectory\"\\)$",
+      "insert": [
+        "pushstring \"Excalibur\"",
+        "callproperty QName(PackageNamespace(\"\"), \"resolvePath\"), 1"
+      ],
+      "maxstack": 4
+    },
+    {
+      "class": "block-11/_-c5O.class.asasm",
+      "method": "trait:_-73R",
+      "after": "^getproperty\\s+QName\\(PackageNamespace\\(\"\"(?:, \"#\\d+\")?\\), \"applicationStorageDirectory\"\\)$",
+      "insert": [
+        "pushstring \"Excalibur\"",
+        "callproperty QName(PackageNamespace(\"\"), \"resolvePath\"), 1"
+      ],
+      "maxstack": 3
+    },
+    {
+      "class": "block-11/_-63d.class.asasm",
+      "method": "trait:_-o4y",
+      "after": "^getproperty\\s+QName\\(PackageNamespace\\(\"\"(?:, \"#\\d+\")?\\), \"applicationStorageDirectory\"\\)$",
+      "insert": [
+        "pushstring \"Excalibur\"",
+        "callproperty QName(PackageNamespace(\"\"), \"resolvePath\"), 1"
+      ],
+      "maxstack": 4
+    },
+    {
+      "class": "block-11/_-63d.class.asasm",
+      "method": "trait:_-l15",
+      "after": "^getproperty\\s+QName\\(PackageNamespace\\(\"\"(?:, \"#\\d+\")?\\), \"applicationStorageDirectory\"\\)$",
+      "insert": [
+        "pushstring \"Excalibur\"",
+        "callproperty QName(PackageNamespace(\"\"), \"resolvePath\"), 1"
+      ],
+      "maxstack": 4
+    },
+    {
+      "class": "block-11/_-T3L.class.asasm",
+      "method": "trait:_-23R",
+      "after": "^getproperty\\s+QName\\(PackageNamespace\\(\"\"(?:, \"#\\d+\")?\\), \"applicationStorageDirectory\"\\)$",
+      "insert": [
+        "pushstring \"Excalibur\"",
+        "callproperty QName(PackageNamespace(\"\"), \"resolvePath\"), 1"
+      ],
+      "maxstack": 4
+    }
+  ]
+}

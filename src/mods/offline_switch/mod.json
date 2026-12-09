@@ -1,0 +1,51 @@
+{
+  "name": "offline_switch",
+  "description": "Keeps the game offline unless a private server is set, and turns off its HTTP calls.",
+  "block": "@document",
+  "patches": [
+    {
+      "class": "block-11/_-z3i.class.asasm",
+      "method": "trait:_-n1I",
+      "after": "^callpropvoid\\s+QName\\(PackageNamespace\\(\"\"(, \"#\\d+\")?\\), \"_-35A\"\\), 0$",
+      "insert": [
+        "getlex QName(PackageNamespace(\"\"), \"_-z3i\")",
+        "getlex QName(PackageNamespace(\"\"), \"_-z3i\")",
+        "getproperty QName(PackageNamespace(\"\"), \"_-i15\")",
+        "pushnull",
+        "equals",
+        "initproperty QName(PackageNamespace(\"\"), \"_-a5J\")",
+        "getlex QName(PackageNamespace(\"\"), \"_-T3u\")",
+        "pushtrue",
+        "setproperty QName(PackageNamespace(\"\"), \"_-91R\")"
+      ],
+      "maxstack": 3
+    },
+    {
+      "class": "block-11/_-63d.class.asasm",
+      "method": "trait:_-B4K",
+      "after": "^pushscope$",
+      "insert": [
+        "getlex QName(PackageNamespace(\"\"), \"_-z3i\")",
+        "getproperty QName(PackageNamespace(\"\"), \"_-a5J\")",
+        "iffalse L90001",
+        "returnvoid",
+        "L90001:"
+      ],
+      "maxstack": 1
+    },
+    {
+      "class": "block-11/_-D1Y.class.asasm",
+      "method": "trait:_-R4d",
+      "after": "^pushscope$",
+      "insert": [
+        "getlex QName(PackageNamespace(\"\"), \"_-T3u\")",
+        "getproperty QName(PackageNamespace(\"\"), \"_-91R\")",
+        "iffalse L90002",
+        "pushfalse",
+        "returnvalue",
+        "L90002:"
+      ],
+      "maxstack": 1
+    }
+  ]
+}
