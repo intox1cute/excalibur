@@ -41,17 +41,21 @@ python tools/player_release.py --product excalibur
 
 ### Preparing a new Steam patch
 
-In the launcher, open **Server > Game updates (developer)** and select this engine source
-repository if it was not found automatically. **Analyze game update** compares the selected
-supported Excalibur install with Steam, extracts Game/Init tables and writes local protocol
-reports. Review same-name seasonal table variants and network diffs before using
-**Apply game tables** on the local hosted server.
+In the launcher, open **Server > Game updates (developer)**. The engine source repository is
+detected automatically when it is next to the app; a folder picker appears only if detection
+fails. **Prepare local update** compares the selected supported Excalibur install with Steam,
+extracts Game/Init tables, writes local protocol reports and applies the tables to the local
+hosted server if it is installed. **Open report** displays the report in the launcher and can
+open its folder. An identical table set is not applied twice, even after another analysis.
+Review same-name seasonal table variants and network diffs before publishing.
 
 Port the client hooks, symbol/packet maps, conversion metadata and any changed server
 packet layouts. Update the client version constants and commit the reviewed sources.
-**Build and publish release** checks the analyzed SWF and archives against the build inputs,
+**Publish to GitHub** checks the analyzed SWF and archives against the build inputs,
 builds the player kit, pushes committed main/engine/server sources and publishes both ZIPs
 and excalibur.json to your configured GitHub repository. Players then receive Update.
+It refuses a build that still targets the old patch and rejects identical published sources.
+Preparing local tables does not port the client or server packet protocol automatically.
 The build still needs the toolchain and local conversion outputs described above.
 Local snapshots and protocol diffs contain game code and stay outside published sources.
 

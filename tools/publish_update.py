@@ -99,6 +99,20 @@ def publish(report: Path) -> None:
     os.environ["PATH"] = env["PATH"]
     if env.get("GH_TOKEN"):
         os.environ["GH_TOKEN"] = env["GH_TOKEN"]
+    current = {
+        "engine": run(["git", "rev-parse", "HEAD"]),
+        "layer": run(["git", "rev-parse", "HEAD"], cwd=layer),
+        "server": run(["git", "rev-parse", "HEAD"], cwd=server),
+    }
+    published = report / "published.json"
+    if published.exists() and json.loads(published.read_bytes()).get("commits") == current:
+        raise ValueError("These engine, layer and server commits were already published from this report.")
+    tag, previous = player_release.latest_sources(repo, "excalibur")
+    source_key = player_release.sources_key("excalibur", player_kit.default_server())
+    if previous == source_key:
+        remote_server = run(["git", "ls-remote", "origin", "refs/heads/main"], cwd=server, env=env).split()[0]
+        if remote_server == current["server"]:
+            raise ValueError(f"The same engine, layer and server sources are already published as {tag}.")
     name = player_release.next_release(repo, "excalibur", player_release.head(ROOT))
     print(f"Building reviewed client and server release {name}...", flush=True)
     result = subprocess.run([sys.executable, "-u", str(ROOT / "tools" / "player_release.py"),
@@ -123,14 +137,15 @@ def publish(report: Path) -> None:
     run(git + ["push", "origin", "HEAD:refs/heads/main"], cwd=server, env=env)
     notes = folder / "notes.txt"
     notes.write_text(f"Excalibur for Brawlhalla {player_kit.VERSION}.\n\n"
-                     + f"Sources: {player_release.sources_key('excalibur', manifest['server'])}\n", "utf-8")
+                     + f"Sources: {player_release.sources_key('excalibur', manifest['server'])}\n"
+                     + "Commits: " + json.dumps(current, sort_keys=True) + "\n", "utf-8")
     print("Publishing the client kit, server package and manifest...", flush=True)
     run([gh, "release", "create", "excalibur-" + name, str(folder / manifest["asset"]),
          str(folder / manifest["server_package"]["asset"]), str(manifest_path), "--repo", repo,
          "--target", run(["git", "rev-parse", "HEAD"]), "--title", f"Excalibur for Brawlhalla {player_kit.VERSION}",
          "--notes-file", str(notes)], env=env)
     url = f"https://github.com/{repo}/releases/tag/excalibur-{name}"
-    (report / "published.json").write_text(json.dumps({"release": name, "url": url}, indent=2) + "\n", "utf-8")
+    (report / "published.json").write_text(json.dumps({"release": name, "url": url, "commits": current}, indent=2) + "\n", "utf-8")
     print("Published " + url, flush=True)
 
 
