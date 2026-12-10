@@ -3907,6 +3907,14 @@ def apply_hl_imap_calls(target: Path, generated: Path | None = None) -> int:
             types.setdefault(m.group(1), set()).add(m.group(2).strip())
     count = 0
     for path, text in list(texts.items()):
+        if "mRatingInfo.method_" not in text:
+            continue
+        new = as3_to_haxe.rewrite_rating_info_map_calls(text)
+        if new != text:
+            texts[path] = new
+            path.write_text(new, encoding="utf-8", newline="\n")
+            count += 1
+    for path, text in list(texts.items()):
         new, n = IMAP_HAS_NEXT_RE.subn(lambda m: f"port.runtime.As3.imapHasNext({m.group(1)})", text)
         if n:
             texts[path] = new
@@ -3999,6 +4007,12 @@ def apply_native_fixes(converted: Path | None = None, final: Path | None = None,
         counts["vector_downcasts"] = apply_vector_element_downcasts(src, converted)
         counts["type_sites"] = stage_game_type(src, converted) + stage_game_ds(src, converted)
         counts["short_calls"] = apply_short_dynamic_calls(src, converted)
+        for rating_source in src.rglob("*.hx"):
+            rating_text = rating_source.read_text(encoding="utf-8")
+            if "mRatingInfo.method_" in rating_text:
+                fixed = as3_to_haxe.rewrite_rating_info_map_calls(rating_text)
+                if fixed != rating_text:
+                    rating_source.write_text(fixed, encoding="utf-8", newline="\n")
         runtime ={p.relative_to(RUNTIME) for p in RUNTIME.rglob("*.hx")}
         runtime |= {p.relative_to(RUNTIME_HL) for p in RUNTIME_HL.rglob("*.hx")}
         boot = {Path("flash") / "Boot.hx", Path("flash") / "Lib.hx"}

@@ -6543,7 +6543,29 @@ def restore_typed_imap_reads(span: str, class_name: str | None) -> str:
         out.append(text[i:body_open] + body)
         i = body_close
     out.append(text[i:])
-    return restore_noncode("".join(out), protected)
+    result = "".join(out)
+    return restore_noncode(rewrite_rating_info_map_calls(result), protected)
+
+
+def rewrite_rating_info_map_calls(result: str) -> str:
+    # RatingInfo is a StringMap in Haxe. Its obfuscated AS3 getter name
+    # changes between patches; translate the map operation by argument count.
+    for call in sorted(re.finditer(r"(?<![\w.])((?:[A-Za-z_]\w*\.)*mRatingInfo)\.(method_\d+)\(", result),
+                       key=lambda item: item.start(), reverse=True):
+        opened = call.end() - 1
+        closed = find_matching_right(result, opened)
+        if closed < 0:
+            continue
+        args = [part.strip() for part in split_top_level_commas(result[opened + 1:closed])]
+        receiver = call.group(1)
+        if len(args) == 1:
+            replacement = f"{AS3_HELPER}.imapGet({receiver}, {args[0]})"
+        elif len(args) == 2:
+            replacement = f"{AS3_HELPER}.setIndex({AS3_HELPER}.stringMap({receiver}).h, {args[0]}, {args[1]})"
+        else:
+            continue
+        result = result[:call.start()] + replacement + result[closed + 1:]
+    return result
 
 
 IMAP_LOCAL_STORES = True
@@ -13288,6 +13310,7 @@ def convert_text(text: str, source_name: str = "<memory>") -> tuple[str, Convert
     body = body.replace(NATIVE_DICTIONARY_MARK, "flash.utils.Dictionary")
     body = convert_dynamic_clip_fields(body)
     body = rename_std_shadowing_types(body, package_name)
+    body = rewrite_rating_info_map_calls(body)
 
     header = f"package {package_name};" if package_name else "package;"
     converted = f"{header}\n\n{body}\n"
