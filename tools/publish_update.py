@@ -1,8 +1,14 @@
-"""Build and publish a reviewed game update from committed Excalibur sources."""
+"""Build and publish a reviewed game update from committed Excalibur sources.
+
+The launcher also uses this command for the local source-review step.  Source
+changes are deliberately committed only by the explicit ``--commit-reviewed``
+operation; publishing never stages or commits files implicitly.
+"""
 from __future__ import annotations
 
 import argparse
 import ast
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -25,6 +31,81 @@ def run(args: list[str], cwd: Path = ROOT, env: dict | None = None) -> str:
 def require_clean(repo: Path) -> None:
     if run(["git", "status", "--porcelain"], repo):
         raise ValueError(f"Commit the reviewed source changes in {repo} before publishing.")
+
+
+def source_repositories() -> list[tuple[str, Path]]:
+    """Return the same three source repositories used by the release build."""
+    fields = pins.pins()
+    candidates = [("engine", ROOT), ("layer", Path(fields["repo"])),
+                  ("server", Path(fields["server-repo"]))]
+    out: list[tuple[str, Path]] = []
+    seen: set[Path] = set()
+    for name, repo in candidates:
+        repo = repo.resolve()
+        if repo in seen:
+            continue
+        seen.add(repo)
+        out.append((name, repo))
+    return out
+
+
+def source_status() -> list[dict[str, object]]:
+    result = []
+    for name, repo in source_repositories():
+        if not repo.is_dir():
+            raise ValueError(f"The {name} source repository is missing: {repo}")
+        status = run(["git", "status", "--short"], repo)
+        result.append({"name": name, "path": str(repo), "clean": not bool(status), "status": status})
+    return result
+
+
+def commit_reviewed(report: Path, message: str) -> None:
+    """Commit the reviewed source work, but never push it.
+
+    This is a separate, user-confirmed launcher action.  Keeping it separate
+    from ``publish`` means a failed build or a failed GitHub request cannot
+    leave the source repositories half-staged as a side effect of publishing.
+    """
+    report = report.resolve(strict=True)
+    if not (report / "protocol.json").is_file() or not (report / "README.md").is_file():
+        raise ValueError("Choose a completed game-update report before committing source changes.")
+    if os.environ.get("EXCALIBUR_LAYER_COMMIT") or os.environ.get("EXCALIBUR_SERVER_COMMIT"):
+        raise ValueError("Clear commit pin overrides before committing the current source branches.")
+    if not message.strip():
+        raise ValueError("The source commit message cannot be empty.")
+
+    states = source_status()
+    dirty = [state for state in states if not state["clean"]]
+    if not dirty:
+        print(json.dumps(states, indent=2), flush=True)
+        print("All source repositories are already clean; nothing to commit.", flush=True)
+        return
+
+    for state in dirty:
+        repo = Path(str(state["path"]))
+        print(f"Staging reviewed changes in {state['name']}: {repo}", flush=True)
+        run(["git", "add", "--update"], repo)
+        if state["name"] in ("engine", "layer"):
+            for suffix in (".json", ".aliases.json", ".packets.json"):
+                path = repo / "client" / "symbols" / (player_kit.VERSION + suffix)
+                if path.is_file():
+                    run(["git", "add", "--", str(path)], repo)
+
+    commits: dict[str, str] = {}
+    for state in dirty:
+        repo = Path(str(state["path"]))
+        staged = run(["git", "diff", "--cached", "--name-only"], repo)
+        if not staged:
+            continue
+        run(["git", "-c", "user.name=Excalibur", "-c", "user.email=excalibur@noreply.invalid",
+             "commit", "-m", message.strip()], repo)
+        commits[str(state["name"])] = run(["git", "rev-parse", "HEAD"], repo)
+
+    (report / "reviewed.json").write_text(
+        json.dumps({"commits": commits, "committed_utc": datetime.now(timezone.utc).isoformat()}, indent=2)
+        + "\n", encoding="utf-8")
+    print(json.dumps(source_status(), indent=2), flush=True)
+    print("Reviewed source changes committed locally. Nothing was pushed.", flush=True)
 
 
 def require_origin(repo: Path, expected: str) -> None:
@@ -113,10 +194,20 @@ def publish(report: Path) -> None:
         remote_server = run(["git", "ls-remote", "origin", "refs/heads/main"], cwd=server, env=env).split()[0]
         if remote_server == current["server"]:
             raise ValueError(f"The same engine, layer and server sources are already published as {tag}.")
-    name = player_release.next_release(repo, "excalibur", player_release.head(ROOT))
-    print(f"Building reviewed client and server release {name}...", flush=True)
+    kit = player_kit.DEFAULT_OUT
+    if not (kit / "kit.json").is_file():
+        raise ValueError("Build and test the client locally before publishing (tools/player_kit.py build).")
+    info = json.loads((kit / "kit.json").read_bytes())
+    if info.get("game") != player_kit.VERSION or info.get("engine_source") != player_release.engine_stamp.source_hash(ROOT):
+        raise ValueError("The local client kit is stale. Build and test it again before publishing.")
+    if info.get("server") != player_kit.default_server():
+        raise ValueError("The local client kit targets a different server address. Build it again before publishing.")
+    if json.loads((kit / "client" / "symbols" / (player_kit.VERSION + ".json")).read_bytes()).get("input_sha256") != wanted:
+        raise ValueError("The local client kit targets a different Steam patch.")
+    name = info["release"]
+    print(f"Packaging tested local client and server release {name}...", flush=True)
     result = subprocess.run([sys.executable, "-u", str(ROOT / "tools" / "player_release.py"),
-                             "--product", "excalibur", "--release", name], cwd=ROOT, env=env)
+                             "--product", "excalibur", "--no-build"], cwd=ROOT, env=env)
     if result.returncode:
         raise ValueError("The release build failed. Resolve the build error before publishing.")
     folder = player_release.OUT / ("excalibur-" + name)
@@ -151,10 +242,22 @@ def publish(report: Path) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--report", type=Path, required=True)
+    parser.add_argument("--report", type=Path)
+    parser.add_argument("--status", action="store_true", help="print source repository status without changing anything")
+    parser.add_argument("--commit-reviewed", action="store_true", help="commit reviewed source changes locally; never push")
+    parser.add_argument("--message", default="Apply reviewed Brawlhalla game update", help="commit message for --commit-reviewed")
     args = parser.parse_args()
     try:
-        publish(args.report.resolve(strict=True))
+        if args.status:
+            print(json.dumps(source_status(), indent=2), flush=True)
+        elif args.commit_reviewed:
+            if args.report is None:
+                raise ValueError("--report is required with --commit-reviewed.")
+            commit_reviewed(args.report, args.message)
+        else:
+            if args.report is None:
+                raise ValueError("--report is required for publishing.")
+            publish(args.report.resolve(strict=True))
     except (OSError, ValueError, KeyError, player_kit.KitError) as error:
         print(f"Release preparation stopped: {error}", file=sys.stderr)
         return 1

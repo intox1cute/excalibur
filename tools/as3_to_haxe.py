@@ -6520,6 +6520,23 @@ def restore_typed_imap_reads(span: str, class_name: str | None) -> str:
                 element in WIDE_ELEMENTS and re.search(r"(?:(?<![=!<>])=|\?|\):)\s*$", body[:start]))
             cast = (f"((cast {body[start:end + 1]} : {element}) : Dynamic)" if loose
                     else f"(cast {body[start:end + 1]} : {element})")
+            if element == IMAP_ELEMENT and nested in ("IntMap", "StringMap"):
+                suffix = body[end + 1:]
+                method = re.match(r"\.(method_5042|method_65)\(", suffix)
+                if method:
+                    call_open = end + 1 + method.end() - 1
+                    call_end = find_matching_right(body, call_open)
+                    if call_end >= 0:
+                        args = [part.strip() for part in split_top_level_commas(body[call_open + 1:call_end])]
+                        if method.group(1) == "method_5042" and len(args) == 1:
+                            body = (body[:start] + f"{AS3_HELPER}.imapGet({cast}, {args[0]})"
+                                    + body[call_end + 1:])
+                            continue
+                        if method.group(1) == "method_65" and len(args) == 2:
+                            wrapper = "intMap" if nested == "IntMap" else "stringMap"
+                            body = (body[:start] + f"{AS3_HELPER}.setIndex({AS3_HELPER}.{wrapper}({cast}).h, "
+                                    + f"{args[0]}, {args[1]})" + body[call_end + 1:])
+                            continue
             if element == IMAP_ELEMENT and nested in ("IntMap", "StringMap") and re.match(r"\.h\b", body[end + 1:]):
                 cast = f"{AS3_HELPER}.{'intMap' if nested == 'IntMap' else 'stringMap'}({cast})"
             body = f"{body[:start]}{cast}{body[end + 1:]}"
@@ -11480,7 +11497,7 @@ def convert_type_tested_downcasts(span: str) -> str:
 
 
 TYPED_RETURN_HEAD_RE = re.compile(r"\bfunction\s+\w+\s*\([^)]*\)\s*:\s*(?P<type>[A-Z][\w.]*)\s*\{")
-LOCAL_RETURN_RE = re.compile(r"(?P<head>\breturn\s+)(?P<x>_loc\d+_)(?P<tail>\s*;)")
+LOCAL_RETURN_RE = re.compile(r"(?P<head>\breturn\s+)(?P<x>_loc\d+_(?:\.[A-Za-z_]\w*)*)(?P<tail>\s*;)")
 
 
 def convert_type_tested_returns(span: str) -> str:
@@ -11498,11 +11515,14 @@ def convert_type_tested_returns(span: str) -> str:
 
         def rewrite(m: re.Match[str]) -> str:
             name = m.group("x")
-            declared = re.search(rf"\bvar\s+{name}\s*:\s*([\w.]+)", body)
             tests = [body.find(f"{fn}({name}, {returned})") for fn in ("Std.isOfType", f"{AS3_HELPER}.isType")]
             tested = min((t for t in tests if t >= 0), default=-1)
-            if declared is None or declared.group(1) == returned or tested < 0 or tested > m.start():
+            if tested < 0 or tested > m.start():
                 return m.group(0)
+            if "." not in name:
+                declared = re.search(rf"\bvar\s+{name}\s*:\s*([\w.]+)", body)
+                if declared is None or declared.group(1) == returned:
+                    return m.group(0)
             return f"{m.group('head')}cast {name}{m.group('tail')}"
 
         out.append(span[i:open_brace])

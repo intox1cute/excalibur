@@ -41,7 +41,7 @@ from tools import engine_stamp, game_files, port_base
 
 DEFAULT_OUT = ROOT / "build" / "player-kit"
 DEFAULT_ENGINE = Path(os.environ.get("EXCALIBUR_EXPORT_DIR") or ROOT.parent / "build" / "excalibur-engine")
-VERSION = "11.01.38"
+VERSION = "11.02.34"
 
 METADATA = [
     "client/symbols/plain-names.json",
