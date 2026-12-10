@@ -19,6 +19,26 @@ class SpecialK {
 		return settings.specialK && (renderer == "dx11" || renderer == "dx12");
 	}
 
+	static function localWrapper(path:String):String {
+		var custom = Sys.getEnv("EXCALIBUR_SPECIALK_DLL");
+		if (custom != null && custom != "") return path;
+		var wrapper = haxe.io.Path.join([haxe.io.Path.directory(path), "dxgi.dll"]);
+		var source = sys.io.File.getBytes(path);
+		if (!sys.FileSystem.exists(wrapper) || source.compare(sys.io.File.getBytes(wrapper)) != 0) {
+			var staging = wrapper + "." + Std.random(0x3fffffff) + ".tmp";
+			try {
+				sys.io.File.saveBytes(staging, source);
+				// Windows rename cannot replace an existing DLL.
+				if (sys.FileSystem.exists(wrapper)) sys.FileSystem.deleteFile(wrapper);
+				sys.FileSystem.rename(staging, wrapper);
+			} catch (e:Dynamic) {
+				if (sys.FileSystem.exists(staging)) sys.FileSystem.deleteFile(staging);
+				throw e;
+			}
+		}
+		return wrapper;
+	}
+
 	public static function load(settingsPath:String):Void {
 		var settings = EngineSettings.load(settingsPath);
 		if (!settings.specialK) return;
@@ -30,13 +50,17 @@ class SpecialK {
 				result = "not found at " + path;
 			} else {
 				#if hldx
-				var full = StringTools.replace(sys.FileSystem.fullPath(path), "/", "\\");
-				var code = loadNative(@:privateAccess full.bytes);
-				result = switch (code) {
-					case 1: "loaded " + full + ", DirectX 11 resize hook on";
-					case 2: "already loaded";
-					case 3: "loaded " + full;
-					default: "could not load " + full + " (error " + (-code) + ")";
+				try {
+					var full = StringTools.replace(sys.FileSystem.fullPath(localWrapper(path)), "/", "\\");
+					var code = loadNative(@:privateAccess full.bytes);
+					result = switch (code) {
+						case 1: "loaded " + full + ", DirectX 11 resize hook available";
+						case 2: "already loaded";
+						case 3: "loaded " + full;
+						default: "could not load " + full + " (error " + (-code) + ")";
+					}
+				} catch (e:Dynamic) {
+					result = "could not prepare the DXGI wrapper: " + Std.string(e);
 				}
 				#else
 				result = "needs a DirectX build";

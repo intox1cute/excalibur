@@ -92,8 +92,8 @@ run.bat
   taken at the next start; the game's own Options set it too.
 - `"specialK": true` in the same file loads Special K (`%LOCALAPPDATA%\\Excalibur\\SpecialK\\SpecialK64.dll`, or
   `EXCALIBUR_SPECIALK_DLL`) before the game makes its DirectX 11 or 12 device. Never with `vulkan`. The app's Graphics
-  page sets it and downloads Special K. Special K only runs in a game under a `SteamApps` folder (or one it
-  whitelists), so it likely won't start in this standalone folder.
+  page sets it and downloads Special K. The engine loads the downloaded DLL as a local `dxgi.dll` wrapper so it can
+  hook DirectX in a separate game installation. Press Ctrl+Shift+Backspace to open its panel.
 - Server: {server}. Edit `storage\\{storage_dir}\\Documents\\Excalibur\\bh-server.json` (`host`, `port`) for another, or
   delete it to play offline. Sign in with Discord in Options > SERVERS.
 - Content mods go in `install\\mods\\` (as in the AIR build's `mods` folder). Saves, settings and the sign-in are in

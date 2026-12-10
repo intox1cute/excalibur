@@ -874,7 +874,10 @@ HEAPS_PATCHES: dict[str, list[tuple[str, str]]] = {
         ("\tstatic function mainLoop() {\n", "\tstatic function mainLoop() {\n\t\tvar portEvents = haxe.Timer.stamp();\n"),
         ("\t\t// loop\n", "\t\tport.engine.LoopTimes.events += haxe.Timer.stamp() - portEvents;\n\t\t// loop\n"),
         ("\t\t\tcur.driver.present();\n",
-         "\t\t\tvar portPresent = haxe.Timer.stamp();\n\t\t\tcur.driver.present();\n"
+         "\t\t\tvar portPresent = haxe.Timer.stamp();\n"
+         "\t\t\ttry cur.driver.present() catch (e:Dynamic) {\n"
+         "\t\t\t\tif (!port.engine.RendererStart.presentFailed(e)) throw e;\n"
+         "\t\t\t}\n"
          "\t\t\tport.engine.LoopTimes.addPresent(haxe.Timer.stamp() - portPresent);\n"),
         ("\t\t\t\tmainThread.events.progress();\n",
          "\t\t\t\tvar portThread = haxe.Timer.stamp();\n\t\t\t\tmainThread.events.progress();\n"
