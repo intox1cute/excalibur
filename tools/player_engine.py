@@ -17,6 +17,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -237,6 +238,15 @@ ENGINE_LINKED = ("src", "runtime", "lib", "tools")
 STORAGE = Path("BhPort-" + SAVES_VERSION) / "Documents" / "Excalibur"
 
 
+def check_map_runtime(runtime: Path, game_sources: Path) -> None:
+    # The game tree and the kit runtime must use the same versioned map getter.
+    tree = game_sources / "port" / "gameds" / "BalancedTree.hx"
+    adapter = runtime / "port" / "runtime" / "As3.hx"
+    getter = re.search(r"\breturn m\.(method_\d+)\(key\);", adapter.read_text(encoding="utf-8"))
+    if getter is None or not re.search(rf"\bfunction {getter[1]}\(", tree.read_text(encoding="utf-8")):
+        raise Failed(f"The kit engine runtime does not match Brawlhalla {VERSION}'s map getter. Rebuild the kit with the engine export for this version.")
+
+
 def tools_module(work: Path, name: str):
     if str(work) not in sys.path:
         sys.path.insert(0, str(work))
@@ -245,6 +255,8 @@ def tools_module(work: Path, name: str):
 
 
 def assemble(work: Path) -> Path:
+    game_sources = work / "build" / f"excalibur-{VERSION}" / "export" / "src"
+    check_map_runtime(KIT / "engine" / "runtime", game_sources)
     out = work / "engine-build"
     remove_tree(out)
     out.mkdir()
@@ -255,7 +267,7 @@ def assemble(work: Path) -> Path:
             shutil.copytree(item, out / item.name)
         else:
             shutil.copy2(item, out / item.name)
-    shutil.copytree(work / "build" / f"excalibur-{VERSION}" / "export" / "src", out / "excalibur-src")
+    shutil.copytree(game_sources, out / "excalibur-src")
     excalibur_export = tools_module(work, "excalibur_export")
     mods = excalibur_export.release_mods()
     (out / "excalibur-src" / "bh" / "platform" / "ModList.hx").write_text(
