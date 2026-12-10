@@ -3890,6 +3890,7 @@ def obfuscated_fields(text: str) -> list[re.Match]:
             if re.fullmatch(r"var_\d+", m.group(1))
             or (m.group(1) not in known and re.fullmatch(r"var_\d+", renamed.get(m.group(1), "")))]
 IMAP_HAS_NEXT_RE = re.compile(r"(?<![\w.])((?:this|[A-Za-z_]\w*)(?:\.[A-Za-z_]\w*)*)\.iterator\(\)\.hasNext\(\)")
+PROFILE_MAP_GET_RE = re.compile(r"\b(param[12])\.method_\d+\((_loc\d+_)\)")
 
 
 def apply_hl_imap_calls(target: Path, generated: Path | None = None) -> int:
@@ -3916,6 +3917,11 @@ def apply_hl_imap_calls(target: Path, generated: Path | None = None) -> int:
             count += 1
     for path, text in list(texts.items()):
         new, n = IMAP_HAS_NEXT_RE.subn(lambda m: f"port.runtime.As3.imapHasNext({m.group(1)})", text)
+        if path.relative_to(target).as_posix() == "SavedData.hx":
+            # Profile serializers read values using keys from the same map.
+            # The obfuscated getter changes across game versions.
+            new, profile_reads = PROFILE_MAP_GET_RE.subn(r"port.runtime.As3.imapGet(\1, \2)", new)
+            n += profile_reads
         if n:
             texts[path] = new
             path.write_text(new, encoding="utf-8", newline="\n")
