@@ -876,6 +876,10 @@ package bh.mods.optionsscreen
 
       private function servers() : Array
       {
+         if(PrivateServer.managedRegions != null)
+         {
+            return PrivateServer.managedRegions.concat();
+         }
          var list:* = ModSettings.value("servers");
          var out:Array = list is Array ? (list as Array).concat() : [];
          if(PrivateServer.host != null)
@@ -1065,6 +1069,7 @@ package bh.mods.optionsscreen
 
       private function buildServers() : void
       {
+         var managed:Boolean = PrivateServer.managedRegions != null;
          var left:Sprite = side(area.x,LW);
          UiKit.text(left,"SERVERS",12,8,14,UiKit.GREY,UiKit.XBOLD);
          var list:Array = servers();
@@ -1080,10 +1085,10 @@ package bh.mods.optionsscreen
             left.addChild(line);
             UiKit.rect(line,0,0,RW,54,isCurrent(s) ? UiKit.ROW_SELECTED : UiKit.BODY,6);
             var info:Object = st != null ? st.info : null;
-            var title:String = (info != null && info.name ? String(info.name) : String(s.name || s.host)) + (isMain(s) ? "  (main)" : "") +
+            var title:String = (!managed && info != null && info.name ? String(info.name) : String(s.name || s.host)) + (!managed && isMain(s) ? "  (main)" : "") +
                (isCurrent(s) ? "  (in use)" : "");
             UiKit.fit(UiKit.text(line,title,12,5,15,UiKit.WHITE,UiKit.BOLD),380);
-            var bits:Array = [s.host + ":" + s.port];
+            var bits:Array = managed ? ["Excalibur region"] : [s.host + ":" + s.port];
             if(st != null)
             {
                bits.push(st.state == "online" ? "online, " + st.ping + " ms" : st.state);
@@ -1094,7 +1099,7 @@ package bh.mods.optionsscreen
                {
                   bits.push(int(info.players) == 1 ? "1 player on" : int(info.players) + " players on");
                }
-               bits.push(info.whitelist ? "whitelisted (Discord)" : "open to everyone");
+               bits.push(managed ? "Approved accounts" : (info.whitelist ? "whitelisted (Discord)" : "open to everyone"));
                if(!info.sign_in)
                {
                   bits.push("no Discord sign-in");
@@ -1104,19 +1109,25 @@ package bh.mods.optionsscreen
                UiKit.MEDIUM),400);
             if(!isCurrent(s))
             {
-               smallButton(line,"USE",RW - 200,13,serverUser(s));
+               smallButton(line,managed ? "SELECT" : "USE",RW - 200,13,serverUser(s));
             }
-            var removable:Boolean = !isMain(s) && !isCurrent(s);
+            var removable:Boolean = !managed && !isMain(s) && !isCurrent(s);
             if(removable)
             {
                smallButton(line,"REMOVE",RW - 100,13,serverRemover(s));
             }
             items.push({"sprite":line,"width":RW,"height":54,"use":serverUser(s),"option":removable ? serverRemover(s) : null,
-               "about":"Use this server (" + Prompts.KEYS.select + "): the game connects to it at once " +
+               "about":managed ? "Choose this region for your next launch." : "Use this server (" + Prompts.KEYS.select + "): the game connects to it at once " +
                "(no restart). " + (removable ? Prompts.KEYS.option + " removes it. " : isMain(s) ? "The main server can't be removed. " :
                "The server in use can't be removed (use another one first). ") + "Your Discord sign-in is kept per server, " +
                "so one server never gets another's token."});
             y += 60;
+         }
+         if(managed)
+         {
+            var managedRight:Sprite = side(RX,RPW);
+            account(managedRight);
+            return;
          }
          var add:Sprite = new Sprite();
          add.x = 10;
@@ -1175,10 +1186,17 @@ package bh.mods.optionsscreen
             close();
             DiscordLogin.start();
          };
-         var b:Sprite = button(right,signedIn ? "SIGN IN AGAIN" : "SIGN IN",14,64,bw,signIn,26,13);
-         items.push({"sprite":b,"width":bw,"height":26,"use":signIn,
-            "about":"Sign in with Discord on the server in use: your browser opens Discord's page, and this server gets " +
-            "your account (again: to use another Discord account). It is how whitelisted servers know you."});
+         if(PrivateServer.managedRegions == null)
+         {
+            var b:Sprite = button(right,signedIn ? "SIGN IN AGAIN" : "SIGN IN",14,64,bw,signIn,26,13);
+            items.push({"sprite":b,"width":bw,"height":26,"use":signIn,
+               "about":"Sign in with Discord on the server in use: your browser opens Discord's page, and this server gets " +
+               "your account (again: to use another Discord account). It is how whitelisted servers know you."});
+         }
+         else
+         {
+            UiKit.text(right,"Discord access is managed in the launcher.",14,64,13,UiKit.LIGHT,UiKit.MEDIUM);
+         }
          if(PrivateServer.host == null)
          {
             return 104;
@@ -1290,6 +1308,13 @@ package bh.mods.optionsscreen
       {
          return function():void
          {
+            if(PrivateServer.managedRegions != null)
+            {
+               var saved:String = PrivateServer.chooseRegion(String(s.host),int(s.port));
+               restartNote = saved == null ? "Selected " + s.name + " for the next launch." : saved;
+               build();
+               return;
+            }
             var why:String = PrivateServer.switchTo(String(s.host),int(s.port));
             restartNote = why != null ? "Couldn't switch: " + why : "Connecting to " + (s.name || s.host) + "...";
             var all:Array = servers();

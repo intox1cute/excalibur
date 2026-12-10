@@ -114,6 +114,42 @@ package bh.platform.net
       }
 
       public static var account:String = null;
+      public static var managedRegions:Array = null;
+
+      public static function chooseRegion(nextHost:String, nextPort:int) : String
+      {
+         var allowed:Boolean = false;
+         for each(var region:Object in managedRegions || [])
+         {
+            if(String(region.host) == nextHost && int(region.port) == nextPort)
+            {
+               allowed = true;
+               break;
+            }
+         }
+         if(!allowed)
+         {
+            return "That region isn't in the launcher catalog.";
+         }
+         var stream:FileStream = new FileStream();
+         try
+         {
+            var file:File = Platform.dataFile(FILE);
+            stream.open(file,FileMode.READ);
+            var config:Object = JSON.parse(stream.readUTFBytes(stream.bytesAvailable));
+            stream.close();
+            config.next_region = nextHost + ":" + nextPort;
+            stream.open(file,FileMode.WRITE);
+            stream.writeUTFBytes(JSON.stringify(config,null,"  "));
+            stream.close();
+            return null;
+         }
+         catch(e:Error)
+         {
+            try { stream.close(); } catch(ignored:Error) {}
+            return "Couldn't save the next region.";
+         }
+      }
 
       public static function useServer(newHost:String, newPort:int) : String
       {
@@ -198,6 +234,7 @@ package bh.platform.net
             {
                webScheme = "http";
             }
+            managedRegions = cfg.managed_regions is Array ? cfg.managed_regions as Array : null;
             host = h;
             port = uint(p);
             EngineTls.pinServer(host);
