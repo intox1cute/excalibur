@@ -227,7 +227,8 @@ def _claim(folder: Path, marker: str) -> bool:
     return True
 
 
-def export(out: Path, *, convert: bool, game: Path, engine: Path | None = None, game_only: bool = False) -> int:
+def export(out: Path, *, convert: bool, game: Path, engine: Path | None = None, game_only: bool = False,
+           types_only: bool = False) -> int:
     engine = engine or out.parent / ENGINE_NAME
     if out == engine or out.is_relative_to(engine) or engine.is_relative_to(out):
         print(f"the raw game ({out}) and the engine ({engine}) need folders of their own")
@@ -262,7 +263,8 @@ def export(out: Path, *, convert: bool, game: Path, engine: Path | None = None, 
     haxe_dir = port_haxe_compile.HAXE.parent
     if not (engine / "tools" / "haxe" / "haxe.exe").exists():
         shutil.copytree(haxe_dir, engine / "tools" / "haxe", dirs_exist_ok=True)
-    port_hl_run.prepare(engine / "bin")
+    if not types_only:
+        port_hl_run.prepare(engine / "bin")
     files = sum(1 for _ in (out / "src").rglob("*.hx"))
     aliases = sum(1 for path in (engine / "runtime" / "flash").rglob("*.hx")
                   if "typedef" in path.read_text(encoding="utf-8") and "= openfl." in path.read_text(encoding="utf-8"))
@@ -390,6 +392,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-build", action="store_true", help="skip building with the engine's build.bat")
     parser.add_argument("--game-only", action="store_true",
                         help="only the raw game (the engine kit's Official build brings its own engine)")
+    parser.add_argument("--types-only", action="store_true", help="export compiler inputs without the OpenFL runtime binaries")
     parser.add_argument("--version", default=port_base.BASE,
                         help="the game version (11.00 through tools/port_version_build.py run; folders under "
                              "build/ only)")
@@ -404,7 +407,7 @@ def main(argv: list[str] | None = None) -> int:
                          " code")
     if not args.openfl_only:
         migrate(heaps, openfl)
-    rc = export(out, convert=args.convert, game=args.game, engine=openfl, game_only=args.game_only)
+    rc = export(out, convert=args.convert, game=args.game, engine=openfl, game_only=args.game_only, types_only=args.types_only)
     if args.game_only:
         return rc
     if rc == 0 and not args.openfl_only:

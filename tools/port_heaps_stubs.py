@@ -405,12 +405,12 @@ def enum_strings(path: str) -> list[tuple[str, str]]:
 def refresh_export() -> int:
     sources = [path.stat().st_mtime for path in (ROOT / "port" / "runtime").rglob("*.hx")]
     exported = [path.stat().st_mtime for path in (ENGINE / "runtime").rglob("*.hx")]
-    if not sources or (exported and max(sources) <= max(exported)):
+    if not sources or ((ENGINE / "build.hxml").is_file() and exported and max(sources) <= max(exported)):
         return 0
     print("port/runtime changed since the last export: re-exporting the engine (port_raw_export.py --no-build)")
     from tools import port_raw_export
     return port_raw_export.main(["--out", str(RAW_GAME.parent), "--openfl-engine", str(ENGINE), "--openfl-only",
-                                 "--convert", "--no-build"])
+                                 "--types-only", "--convert", "--no-build"])
 
 
 def runtime_stale() -> str | None:
@@ -467,6 +467,8 @@ def build_key(main: str, headless: Path | None, defines: tuple[str, ...]) -> str
 def _stubs(check: bool, build: Path | None, main: str, headless: Path | None, defines: tuple[str, ...],
            stage_only: bool) -> int:
     if refresh_export() != 0:
+        return 1
+    if not (OUT / "types.xml").is_file() and dump() != 0:
         return 1
     types = load_types(OUT / "types.xml")
     aliases, own = flash_aliases()

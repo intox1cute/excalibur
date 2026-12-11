@@ -23,6 +23,10 @@ def write(path, data):
     path.write_text(json.dumps(data, ensure_ascii=True, indent=1) + "\n", encoding="utf-8")
 
 
+def keep_existing(src, dst):
+    return dst if Path(dst).exists() else shutil.copy2(src, dst)
+
+
 def target_version(steam: Path, swf: Path) -> str:
     manifest = (steam.parent.parent / "appmanifest_291550.acf").read_text(encoding="utf-8-sig")
     build = re.search(r'"buildid"\s+"([1-9][0-9]*)"', manifest)
@@ -124,7 +128,8 @@ def prepare(report: Path, steam: Path, kit: Path) -> None:
         if not dest.exists():
             shutil.copy2(path, dest)
     exported = ROOT / "src" / "as3" / version / "scripts"
-    if not exported.is_dir():
+    ffdec_paths = [Path("build") / "as3" / version / "ffdec" / name for name in ("aliased.swf", "renamed.swf")]
+    if not exported.is_dir() or not all((layer / path).is_file() for path in ffdec_paths):
         air_version = layer / "versions" / version
         air_version.mkdir(parents=True, exist_ok=True)
         shutil.copy2(swf, air_version / "BrawlhallaAir.swf")
@@ -132,10 +137,15 @@ def prepare(report: Path, steam: Path, kit: Path) -> None:
         subprocess.run([sys.executable, str(layer / "tools" / "export_as3.py"), "--version", version,
                         "--ffdec", str(jar)], cwd=layer, env=env, check=True)
         shutil.copytree(layer / "src" / "as3" / version / "scripts", exported, dirs_exist_ok=True)
+    for path in ffdec_paths:
+        target = ROOT / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(layer / path, target)
     for source_tools, target_tools in ((kit / "engine" / "tools" / "haxe", ROOT / ".tools" / "haxe"),
-                                       (kit / ".tools" / "haxelib", ROOT / ".tools" / "haxelib")):
-        shutil.copytree(source_tools, target_tools, dirs_exist_ok=True,
-                        copy_function=lambda src, dst: dst if Path(dst).exists() else shutil.copy2(src, dst))
+                                       (kit / ".tools" / "haxelib", ROOT / ".tools" / "haxelib"),
+                                       (kit / "air" / ".tools" / "ffdec", layer / ".tools" / "ffdec"),
+                                       (kit / "air" / ".tools" / "rabcdasm", layer / ".tools" / "rabcdasm")):
+        shutil.copytree(source_tools, target_tools, dirs_exist_ok=True, copy_function=keep_existing)
     for name in ("player_kit.py", "player_engine.py"):
         path = ROOT / "tools" / name
         code, count = re.subn(r'(?m)^VERSION = "[^"]+"$', f'VERSION = "{version}"', path.read_text(encoding="utf-8"))

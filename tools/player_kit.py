@@ -156,7 +156,16 @@ def refresh_command(engine: Path) -> str:
 
 
 def refresh_engine(engine: Path) -> subprocess.CompletedProcess:
-    return subprocess.run([sys.executable, *refresh_args(engine)], cwd=ROOT, capture_output=True, text=True)
+    from collections import deque
+    command = [sys.executable, "-u", *refresh_args(engine)]
+    tail = deque(maxlen=20)
+    with subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, encoding="utf-8", errors="replace",
+                          env={**os.environ, "PYTHONUTF8": "1"}) as process:
+        for line in process.stdout:
+            print(line, end="", flush=True)
+            tail.append(line)
+        return subprocess.CompletedProcess(command, process.wait(), "".join(tail), "")
 
 
 def check_engine(engine: Path, refresh: bool = True) -> None:
