@@ -41,7 +41,7 @@ if str(ROOT) not in sys.path:
 from tools import engine_stamp, game_files, port_base
 
 DEFAULT_OUT = ROOT / "build" / "player-kit"
-VERSION = "11.02.34"
+VERSION = "11.02.27271822"
 DEFAULT_ENGINE = Path(os.environ.get("EXCALIBUR_EXPORT_DIR") or (
     ROOT / "build" / "verified-client" / VERSION if (ROOT / "build" / "update-toolkit.json").exists()
     else ROOT.parent / "build" / "excalibur-engine"))

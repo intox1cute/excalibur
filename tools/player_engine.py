@@ -29,7 +29,7 @@ if str(KIT) not in sys.path:
     sys.path.insert(0, str(KIT))
 from tools import game_files
 
-VERSION = "11.02.34"
+VERSION = "11.02.27271822"
 SAVES_VERSION = "11.00"
 STEPS = ["check", "prepare", "decompile", "convert", "assemble", "build", "install"]
 OFFICIAL = "official"
