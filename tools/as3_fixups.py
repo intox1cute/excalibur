@@ -178,17 +178,26 @@ def fix_tree(src: Path, out: Path) -> dict:
     splices, renames = [], []
     for path in sorted(out.rglob("*.as")):
         text = path.read_text(encoding="utf-8")
-        lines = text.split("\n")
+        # FFDec can print the same indexed assignment either as AS3 or as
+        # three stack pushes. This variant was verified against a second
+        # export of the identical SWF. Keep the match narrow.
+        normalized = re.sub(
+            r"(?m)^( *)§§push\((param\d+\.mTaunt0)\);\n"
+            r"\1§§push\((_loc\d+_)\);\n"
+            r"\1§§push\((\3 < 8 \? mEquippedTaunts\[\3\] : 0)\);\n"
+            r"\1§§pop\(\)\[§§pop\(\)\] = §§pop\(\);$",
+            r"\1\2[\3] = \4;", text)
+        lines = normalized.split("\n")
         rel = path.relative_to(out)
         cls = class_name(lines, rel)
-        changed = False
+        changed = normalized != text
         if PSEUDO in text or len(re.findall(r"(?m)^\s*super\(", text)) > 1 or CONTINUE_LOOP.search(text):
             lines, found = splice_methods(lines, cls)
             lines, init = drop_script_init(lines, cls)
             for item in found + init:
                 item["file"] = rel.as_posix()
             splices += found + init
-            changed = bool(found or init)
+            changed |= bool(found or init)
         before = list(lines)
         lines, clashes = rename_clashes(lines, cls, top_level)
         for item in clashes:

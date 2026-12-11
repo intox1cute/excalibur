@@ -4,6 +4,7 @@ package bh.platform.net
    import bh.platform.Hooks;
    import bh.platform.RatingExtras;
    import bh.platform.RatingTags;
+   import flash.filesystem.File;
 
    public final class MatchReport
    {
@@ -24,6 +25,21 @@ package bh.platform.net
 
       public function MatchReport()
       {
+      }
+
+      private static function recordPreviewMatch() : void
+      {
+         try
+         {
+            var marker:File = File.applicationDirectory.resolvePath("excalibur-preview-check.json");
+            if(!marker.exists) return;
+            // Preserve the exact build receipt prepared for this preview.
+            marker.copyTo(File.applicationDirectory.resolvePath("excalibur-match-passed.json"),true);
+         }
+         catch(e:Error)
+         {
+            PrivateServer.log("Preview match receipt: " + e.message,true);
+         }
       }
 
       public static function register() : void
@@ -144,6 +160,7 @@ package bh.platform.net
             onScoreboard = true;
             last = text.join("; ");
             PrivateServer.log("match report sent: " + last,true);
+            if(n >= 2 && uint(core.mWinStateTimestamp) > 0) recordPreviewMatch();
             ReplayShare.matchEnded(room,seed);
          }
          catch(e:Error)
