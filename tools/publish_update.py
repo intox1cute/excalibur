@@ -230,11 +230,15 @@ def install_preview(report: Path) -> None:
             or info["engine_source"] != player_release.engine_stamp.source_hash(ROOT)):
         raise ValueError("Build and verify the client before testing it online.")
     preview = report / "Preview" / "Game"
+    receipt = preview / "excalibur-preview-check.json"
+    receipt.unlink(missing_ok=True)
+    (preview / "excalibur-match-passed.json").unlink(missing_ok=True)
     result = subprocess.run([sys.executable, "-u", str(kit / "player_engine.py"), "install",
                              "--game", str(preview), "--work", str(report / "Preview" / "Work")],
                             cwd=kit)
     if result.returncode:
         raise ValueError("The preview installation failed. See the build output.")
+    receipt.write_text(json.dumps(marker), encoding="utf-8")
 
 
 def publish(report: Path) -> None:
@@ -278,8 +282,10 @@ def publish(report: Path) -> None:
     expected_build = build_record({"release": info.get("release"),
         "engine_source": player_release.engine_stamp.source_hash(ROOT), "air_pin": pins.pins()["commit"]}, wanted)
     if not marker.is_file() or json.loads(marker.read_bytes()) != expected_build:
-        build_client(report)
-        info = json.loads((kit / "kit.json").read_bytes())
+        raise ValueError("Сборка изменилась. Соберите клиент и повторите проверку онлайн.")
+    passed = report / "Preview" / "Game" / "excalibur-match-passed.json"
+    if not passed.is_file() or json.loads(passed.read_bytes()) != expected_build:
+        raise ValueError("Нажмите «Проверить онлайн» и завершите матч до таблицы результатов в проверочной копии.")
     if info.get("game") != player_kit.VERSION or info.get("engine_source") != player_release.engine_stamp.source_hash(ROOT):
         raise ValueError("The local client kit is stale. Build and test it again before publishing.")
     if info.get("server") != player_kit.default_server():

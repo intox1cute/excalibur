@@ -257,6 +257,10 @@ def tools_module(work: Path, name: str):
 
 def assemble(work: Path) -> Path:
     game_sources = work / "build" / f"excalibur-{VERSION}" / "export" / "src"
+    for path in game_sources.rglob("*.hx"):
+        stub = re.search(r'^\s*throw new Error\("BH_SPLICE ([^"]+)"\);', path.read_text(encoding="utf-8"), re.M)
+        if stub:
+            raise Failed(f"Cannot install this client: the converter did not restore {stub[1]}.")
     check_map_runtime(KIT / "engine" / "runtime", game_sources)
     out = work / "engine-build"
     remove_tree(out)
