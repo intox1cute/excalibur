@@ -393,7 +393,7 @@ package bh.platform.net
          room = roomNumber;
          localId = myId;
          PrivateServer.readP2PSettings();
-         RoomNet.apply(roomNumber);
+         PrivateServer.readP2PSettings();
          rollback = PrivateServer.p2pRollback;
          Smoothing.start(rollback && PrivateServer.p2pSmoothing,PrivateServer.p2pSmoothingMs);
          try
@@ -833,7 +833,7 @@ package bh.platform.net
             (modsDiffer != null ? "differ (" + modsDiffer + ")" : modsHeard > 0 ? "the same" : "not checked") + ", " +
             sentCount + " datagrams sent, " + receivedCount + " received; " + paths.join("; "));
          Smoothing.stop();
-         if(Desync.mismatches > 0)
+         if(PrivateServer.ownerDiagnostics && Desync.mismatches > 0)
          {
             Modal.show("Out of sync","This match went out of sync with the other player's game " + int(Desync.firstAt / 1000) +
                " s in (" + Desync.summary() + ")." + (modsDiffer != null ? " Your content mods differ (" + modsDiffer +
@@ -928,7 +928,7 @@ package bh.platform.net
             }
             lastRegister = 0;
             PrivateServer.log("P2P room " + room + ": addresses of " + n + " player(s), relay on UDP " + relayPort);
-            P2PChoice.asked(room,P2PChoice.readAsk(packet));
+
          }
          catch(e:Error)
          {

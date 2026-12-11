@@ -90,10 +90,6 @@ package bh.platform.net
                PrivateServer.log("could not start P2P match: the lobby selected no level");
                return;
             }
-            if(queueMatch == null)
-            {
-               RoomNet.hostStarting(core);
-            }
             var packet:NetPacket = new NetPacket(START_DETAILS);
             packet.writeUint(uint(level.mLevelID));
             var candidates:Object = core.mCustomGameData.GetLevelOptions();
@@ -104,7 +100,7 @@ package bh.platform.net
                packet.writeUint(uint(candidates[i].mLevelID));
             }
             packet.writeUint(LevelType.RANDOM_LEVEL != null ? uint(LevelType.RANDOM_LEVEL.mLevelID) : 0);
-            packet.writeUint(OnlineTraining.startFlags());
+            packet.writeUint(0);
             core.sendToServer(packet);
             packet.DestroyPacket();
             PrivateServer.log("sent P2P start level " + uint(level.mLevelID) + " and " + n + " level select candidates" +

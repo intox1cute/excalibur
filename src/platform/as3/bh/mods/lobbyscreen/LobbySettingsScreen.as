@@ -3,11 +3,8 @@ package bh.mods.lobbyscreen
    import bh.platform.GameMenus;
    import bh.platform.LeaderboardWindow;
    import bh.platform.ModSettings;
-   import bh.platform.OnlineTraining;
    import bh.platform.SettingsWindow;
    import bh.platform.UiKit;
-   import bh.platform.net.PrivateServer;
-   import bh.platform.net.RoomNet;
    import flash.display.Bitmap;
    import flash.display.MovieClip;
    import flash.display.Shape;
@@ -18,7 +15,7 @@ package bh.mods.lobbyscreen
 
    public class LobbySettingsScreen extends SettingsWindow
    {
-      private static const TABS:Array = ["GAME RULES","LOBBY","PRESETS","NETWORK"];
+      private static const TABS:Array = ["GAME RULES","LOBBY","PRESETS"];
 
       public static var current:LobbySettingsScreen;
       public static var closing:Boolean = false;
@@ -167,8 +164,6 @@ package bh.mods.lobbyscreen
             case 2:
                buildPresets();
                break;
-            default:
-               buildNetwork();
          }
       }
 
@@ -208,12 +203,6 @@ package bh.mods.lobbyscreen
             {
                moveModeCursor(it,modeCursor + dir);
             }
-            return true;
-         }
-         if(it.kind == "network")
-         {
-            it.act(dir == 0 ? 1 : dir);
-            build();
             return true;
          }
          if(it.kind == "preset")
@@ -934,112 +923,6 @@ package bh.mods.lobbyscreen
          return function(e:MouseEvent):void
          {
             presetAt = i;
-            build();
-         };
-      }
-
-      private static const DELAYS:Array = [null,16,32,48,64,80,96,112,128,160];
-      private static const SMOOTHING:Array = [50,75,100,125,150,200,250,300];
-
-      private function buildNetwork() : void
-      {
-         describe = null;
-         PrivateServer.readP2PSettings();
-         var panel:Sprite = new Sprite();
-         panel.x = area.x;
-         panel.y = area.y;
-         tabBody.addChild(panel);
-         UiKit.rect(panel,0,0,area.width,area.height,UiKit.PANEL);
-         var net:Object = roomNet();
-         var host:Boolean = canEdit();
-         var rows:Array = [
-            ["MATCH TYPE",OnlineTraining.requested ? "Training" : "Normal","Training: rooms you host start their match as Training for everyone. Online, a Training setting anyone changes changes for everyone; saved states, legend changes and frame step are off.",function(dir:int):void
-            {
-               OnlineTraining.requested = !OnlineTraining.requested;
-            }],
-            ["ROLLBACK",net.rollback ? "On" : "Off","Late inputs are corrected by going back and simulating again, so your own controls react at once. Off: lockstep (everyone waits for the slowest).",function(dir:int):void
-            {
-               net.rollback = !net.rollback;
-               sendNet(net,host);
-            }],
-            ["INPUT DELAY",uint(net.delay) != 0 ? net.delay + " ms" : "Auto","How far ahead inputs are sent. Auto picks it from the ping (at most 48 ms with rollback); more delay means fewer corrections, less delay snappier controls.",function(dir:int):void
-            {
-               var at:int = uint(net.delay) != 0 ? DELAYS.indexOf(uint(net.delay)) : 0;
-               var next:* = DELAYS[(Math.max(0,at) + dir + DELAYS.length) % DELAYS.length];
-               net.delay = next == null ? 0 : uint(next);
-               sendNet(net,host);
-            }],
-            ["SMOOTHING",net.smoothing ? "On" : "Off","When a correction moves the other legend, slide it there instead of jumping.",function(dir:int):void
-            {
-               net.smoothing = !net.smoothing;
-               sendNet(net,host);
-            }],
-            ["SMOOTHING TIME",int(net.smoothingMs) + " ms","How long a correction takes to slide (about 90% of the way).",function(dir:int):void
-            {
-               var at:int = SMOOTHING.indexOf(int(net.smoothingMs));
-               net.smoothingMs = SMOOTHING[(Math.max(0,at) + dir + SMOOTHING.length) % SMOOTHING.length];
-               sendNet(net,host);
-            }],
-            ["CONNECTION",PrivateServer.p2pRelayOnly ? "Relay only" : "Direct when possible","Relay only sends everything through the server (when a direct path doesn't work on your network).",function(dir:int):void
-            {
-               PrivateServer.writeP2PSetting("p2p",PrivateServer.p2pRelayOnly ? null : "relay");
-            }]];
-         var y:Number = 14;
-         for each(var r:Array in rows)
-         {
-            var line:Sprite = new Sprite();
-            line.x = 10;
-            line.y = y;
-            panel.addChild(line);
-            UiKit.rect(line,0,0,area.width - 20,60,UiKit.BODY,6);
-            UiKit.text(line,r[0],12,6,15,UiKit.WHITE,UiKit.BOLD);
-            UiKit.text(line,r[2],12,26,12,UiKit.LIGHT,UiKit.MEDIUM,area.width - 420);
-            var value:TextField = UiKit.text(line,r[1],area.width - 190,18,15,UiKit.TEAL,UiKit.BOLD,0,true);
-            var act:Function = r[3];
-            UiKit.arrow(line,area.width - 300,18,-1,stepper(act,-1));
-            UiKit.arrow(line,area.width - 80,18,1,stepper(act,1));
-            items.push({"kind":"network","act":act,"sprite":line,"width":area.width - 20,"height":60});
-            y += 64;
-         }
-      }
-
-      private function roomNet() : Object
-      {
-         var room:uint = 0;
-         try
-         {
-            room = uint(Object(GameApp.mainInstance).game.mCustomGameData.mGameName);
-         }
-         catch(e:Error)
-         {
-         }
-         var s:Object = RoomNet.of(room);
-         return {"room":room,"rollback":s != null ? s.rollback : PrivateServer.p2pRollback,
-            "delay":s != null ? uint(s.delay) : (PrivateServer.p2pDelaySet ? PrivateServer.p2pDelay : 0),
-            "smoothing":s != null ? s.smoothing : PrivateServer.p2pSmoothing,
-            "smoothingMs":s != null ? uint(s.smoothingMs) : uint(PrivateServer.p2pSmoothingMs)};
-      }
-
-      private function sendNet(net:Object, host:Boolean) : void
-      {
-         if(!host)
-         {
-            return;
-         }
-         PrivateServer.writeP2PSetting("p2p_rollback",net.rollback);
-         PrivateServer.writeP2PSetting("p2p_delay_ms",uint(net.delay) != 0 ? uint(net.delay) : null);
-         PrivateServer.writeP2PSetting("p2p_smoothing",net.smoothing);
-         PrivateServer.writeP2PSetting("p2p_smoothing_ms",uint(net.smoothingMs));
-         RoomNet.send(net.rollback,uint(net.delay),net.smoothing,uint(net.smoothingMs));
-         RoomNet.settings = {"room":net.room,"host":0,"rollback":net.rollback,"delay":uint(net.delay),
-            "smoothing":net.smoothing,"smoothingMs":uint(net.smoothingMs)};
-      }
-
-      private function stepper(act:Function, dir:int) : Function
-      {
-         return function():void
-         {
-            act(dir);
             build();
          };
       }

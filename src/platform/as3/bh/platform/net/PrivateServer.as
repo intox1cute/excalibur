@@ -11,6 +11,9 @@ package bh.platform.net
    {
       public static const FILE:String = "bh-server.json";
 
+      public static var ownerDiagnostics:Boolean = false;
+      private static const OWNER_DIAGNOSTICS:int = 11289;
+
       public static const LOG:String = "bh-private.txt";
 
       public static var host:String = null;
@@ -26,7 +29,7 @@ package bh.platform.net
 
       public static var token:String = null;
 
-      public static var p2pDelay:uint = 48;
+      public static var p2pDelay:uint = 16;
 
       public static var p2pRelayOnly:Boolean = false;
 
@@ -36,11 +39,11 @@ package bh.platform.net
 
       public static var p2pSmoothing:Boolean = true;
 
-      public static var p2pSmoothingMs:Number = 100;
+      public static var p2pSmoothingMs:Number = 50;
 
       public static var p2pRollback:Boolean = true;
 
-      public static var p2pDelaySet:Boolean = false;
+      public static var p2pDelaySet:Boolean = true;
 
       public function PrivateServer()
       {
@@ -48,69 +51,14 @@ package bh.platform.net
 
       public static function readP2PSettings(cfg:Object = null) : void
       {
-         try
-         {
-            if(cfg == null)
-            {
-               var f:File = Platform.dataFile(FILE);
-               if(!f.exists)
-               {
-                  return;
-               }
-               var s:FileStream = new FileStream();
-               s.open(f,FileMode.READ);
-               var text:String = s.readUTFBytes(s.bytesAvailable);
-               s.close();
-               cfg = JSON.parse(text);
-            }
-            p2pRollback = cfg.p2p_rollback !== false;
-            p2pDelaySet = cfg.p2p_delay_ms != null && !isNaN(Number(cfg.p2p_delay_ms));
-            p2pDelay = p2pDelaySet ? uint(Math.max(16,Math.min(240,Math.round(Number(cfg.p2p_delay_ms) / 16) * 16))) : 48;
-            p2pRelayOnly = String(cfg.p2p || "") == "relay";
-            p2pTurn = cfg.p2p_turn !== false;
-            p2pTurnAlways = cfg.p2p_turn == "always";
-            p2pSmoothing = cfg.p2p_smoothing !== false;
-            p2pSmoothingMs = cfg.p2p_smoothing_ms != null && Number(cfg.p2p_smoothing_ms) > 0 ?
-               Math.min(1000,Number(cfg.p2p_smoothing_ms)) : 100;
-         }
-         catch(e:Error)
-         {
-            log("could not read the P2P settings in " + FILE + ": " + e.message);
-         }
-      }
-
-      public static function writeP2PSetting(key:String, value:*) : void
-      {
-         try
-         {
-            var f:File = Platform.dataFile(FILE);
-            var cfg:Object = {};
-            if(f.exists)
-            {
-               var s:FileStream = new FileStream();
-               s.open(f,FileMode.READ);
-               var text:String = s.readUTFBytes(s.bytesAvailable);
-               s.close();
-               cfg = JSON.parse(text);
-            }
-            if(value == null)
-            {
-               delete cfg[key];
-            }
-            else
-            {
-               cfg[key] = value;
-            }
-            var w:FileStream = new FileStream();
-            w.open(f,FileMode.WRITE);
-            w.writeUTFBytes(JSON.stringify(cfg,null,2));
-            w.close();
-            readP2PSettings(cfg);
-         }
-         catch(e:Error)
-         {
-            log("could not write " + key + " to " + FILE + ": " + e.message);
-         }
+         p2pRollback = true;
+         p2pDelaySet = true;
+         p2pDelay = 16;
+         p2pRelayOnly = false;
+         p2pTurn = true;
+         p2pTurnAlways = false;
+         p2pSmoothing = true;
+         p2pSmoothingMs = 50;
       }
 
       public static var account:String = null;
@@ -208,6 +156,15 @@ package bh.platform.net
 
       public static function init() : void
       {
+         Hooks.packetReceived.add(function(packet:Object):Boolean
+         {
+            if(packet == null || packet.type != OWNER_DIAGNOSTICS)
+            {
+               return false;
+            }
+            ownerDiagnostics = packet.ReceiveBool();
+            return true;
+         });
          try
          {
             var f:File = Platform.dataFile(FILE);
@@ -424,6 +381,7 @@ package bh.platform.net
 
       public static function log(line:String, now:Boolean = false) : void
       {
+         if(!ownerDiagnostics) return;
          var text:String = new Date().toUTCString() + " " + line + "\r\n";
          if(held != null)
          {
@@ -440,6 +398,7 @@ package bh.platform.net
 
       public static function hold(on:Boolean) : void
       {
+         if(!ownerDiagnostics) { held = null; return; }
          if(!on && held != null && held.length > 0)
          {
             write(held.join(""));
