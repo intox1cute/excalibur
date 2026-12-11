@@ -181,6 +181,7 @@ def release_excalibur(a: argparse.Namespace, repo: str | None) -> tuple[str, lis
     server = pack_server(folder, name)
     symbols = json.loads((player_kit.DEFAULT_OUT / "client" / "symbols" / f"{info['game']}.json").read_text(encoding="utf-8"))
     manifest = {"product": "excalibur", "release": name, "game": info["game"], "swf_sha256": symbols["input_sha256"],
+                "minimum_app": info.get("minimum_app"),
                 "game_files": info.get("game_files") or game_files.fingerprint(ROOT / "versions" / info["game"]),
                 "game_file_list": info.get("game_file_list") or game_files.listing(ROOT / "versions" / info["game"]),
                 "port_commit": info.get("port_commit"), "server": info["server"], **asset(kit),

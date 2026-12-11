@@ -563,6 +563,9 @@ def main(argv: list[str] | None = None) -> int:
         if a.action == "check":
             print(check(a.game))
         elif a.action == "install":
+            minimum_app = json.loads((KIT / "kit.json").read_text(encoding="utf-8")).get("minimum_app")
+            if minimum_app and os.environ.get("EXCALIBUR_APP_VERSION", "") < minimum_app:
+                raise Failed("Update the Excalibur launcher before installing or updating the game.")
             install(a.game, (a.work or default_work()).resolve(), a.until, a.start, a.server)
         elif a.action == "official":
             if a.layer is None:
