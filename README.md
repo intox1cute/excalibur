@@ -44,18 +44,21 @@ python tools/player_release.py --product excalibur
 In the launcher, open **Server > Game updates (developer)**. The engine source repository is
 detected automatically when it is next to the app; a folder picker appears only if detection
 fails. **Prepare local update** compares the selected supported Excalibur install with Steam,
-extracts Game/Init tables, writes local protocol reports and applies the tables to the local
-hosted server if it is installed. **Open report** displays the report in the launcher and can
+extracts Game/Init tables and prepares the client target using the local Steam BuildID.
+**Prepare Steam client** retries client preparation from the existing report.
+**Open report** displays the report in the launcher and can
 open its folder. An identical table set is not applied twice, even after another analysis.
 Review same-name seasonal table variants and network diffs before publishing.
 
-Port the client hooks, symbol/packet maps, conversion metadata and any changed server
-packet layouts. Update the client version constants and commit the reviewed sources.
+The import generates new symbol and packet maps, carries existing names and verified recovery edits
+across the patch and selects the Steam target. Review unresolved symbols and changed server packet
+layouts before committing. **Apply game tables locally** updates the local hosted server data.
+**Build client locally** compiles both renderers and checks that the main menu loads in each.
 **Publish to GitHub** checks the analyzed SWF and archives against the build inputs,
-builds the player kit, pushes committed main/engine/server sources and publishes both ZIPs
+checks the local build, pushes committed main/engine/server sources and publishes both ZIPs
 and excalibur.json to your configured GitHub repository. Players then receive Update.
 It refuses a build that still targets the old patch and rejects identical published sources.
-Preparing local tables does not port the client or server packet protocol automatically.
+Changes to server packet layouts still require review and a multiplayer test.
 The build still needs the toolchain and local conversion outputs described above.
 Local snapshots and protocol diffs contain game code and stay outside published sources.
 

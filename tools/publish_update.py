@@ -15,10 +15,12 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools import player_kit, player_release, pins, prepare_update
+from tools import game_files, player_kit, player_release, pins, prepare_update
 
 
 def run(args: list[str], cwd: Path = ROOT, env: dict | None = None) -> str:
@@ -123,7 +125,7 @@ def configured_version(path: Path) -> str:
     raise ValueError(f"No VERSION constant in {path}.")
 
 
-def preflight(report: Path) -> tuple[str, Path, Path]:
+def preflight(report: Path, *, clean: bool = True) -> tuple[str, Path, Path]:
     doc = json.loads((report / "protocol.json").read_bytes())
     wanted = doc["steam_sha256"]
     snapshot = report / "snapshot" / "steam.swf"
@@ -131,8 +133,11 @@ def preflight(report: Path) -> tuple[str, Path, Path]:
         raise ValueError("The analyzed Steam snapshot changed. Run analysis again.")
     version = player_kit.VERSION
     swf = ROOT / "versions" / version / "BrawlhallaAir.swf"
-    if not swf.exists() or prepare_update.digest(swf) != wanted:
-        raise ValueError(f"The build is still configured for {version}. Prepare versions/<version>, symbol/packet maps, hooks and conversion metadata for the analyzed patch, then update VERSION in tools/player_kit.py and tools/player_engine.py.")
+    receipt = report / "client-import.json"
+    imported = json.loads(receipt.read_bytes()) if receipt.is_file() else {}
+    if (imported.get("target") != version or imported.get("steam_sha256") != wanted
+            or not swf.exists() or prepare_update.digest(swf) != wanted):
+        raise ValueError(f"The client still targets {version}. Prepare the client for the Steam build before building or publishing.")
     for name in ("Game.swz", "Init.swz"):
         archive = swf.parent / name
         if not archive.exists() or prepare_update.digest(archive) != prepare_update.digest(snapshot.parent / name):
@@ -149,13 +154,54 @@ def preflight(report: Path) -> tuple[str, Path, Path]:
         raise ValueError("Check out the layer's release branch before publishing.")
     if os.environ.get("EXCALIBUR_LAYER_COMMIT") or os.environ.get("EXCALIBUR_SERVER_COMMIT"):
         raise ValueError("Clear commit pin overrides before publishing the current branches.")
-    for repo in (ROOT, layer, server):
-        require_clean(repo)
+    if clean:
+        for repo in (ROOT, layer, server):
+            require_clean(repo)
     return wanted, layer, server
 
 
+def verify_menu(engine: Path, report: Path, renderer: str) -> None:
+    binary = engine / "bin"
+    imported = json.loads((report / "client-import.json").read_bytes())
+    steam = Path(imported["steam"])
+    wanted = ROOT / "versions" / player_kit.VERSION
+    if any(game_files.core(name) for name in game_files.differences(steam, game_files.listing(wanted))):
+        raise ValueError("Steam changed its game files after client preparation. Prepare a new report.")
+    log = report / f"client-{renderer}-boot.txt"
+    log.unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory(prefix="excalibur-update-") as storage:
+        env = dict(os.environ, BH_PORT_APP_DIR=str(steam),
+                   BH_PORT_STORAGE_DIR=storage, BH_PORT_LOG=str(log), BH_PORT_STOP_AFTER_ERRORS="1")
+        with subprocess.Popen([str(binary / "hl.exe"), f"game-{renderer}.hl"], cwd=binary, env=env,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
+            deadline = time.monotonic() + 120
+            try:
+                while time.monotonic() < deadline:
+                    content = log.read_text(encoding="utf-8", errors="replace") if log.is_file() else ""
+                    if "BH_SPLICE " in content or "uncaught in " in content:
+                        break
+                    if "boot: main menu reached " in content:
+                        print(f"Client reached the main menu ({renderer.upper()}).", flush=True)
+                        return
+                    if process.poll() is not None:
+                        break
+                    time.sleep(0.5)
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    process.wait()
+    raise ValueError(f"The client did not reach the main menu ({renderer.upper()}). See {log}")
+
+
+def build_record(info: dict, wanted: str) -> dict:
+    return {"release": info["release"], "swf_sha256": wanted, "engine_source": info["engine_source"],
+            "air_pin": info["air_pin"], "menu_verified": ["dx11", "dx12"]}
+
+
 def build_client(report: Path) -> None:
-    wanted, _, _ = preflight(report)
+    wanted, _, _ = preflight(report, clean=False)
+    marker = report / "client-built.json"
+    marker.unlink(missing_ok=True)
     repo = player_release.repos().get("excalibur")
     gh = shutil.which("gh") or str(ROOT / "build" / "github-cli" / "bin" / "gh.exe")
     if Path(gh).is_file():
@@ -170,8 +216,9 @@ def build_client(report: Path) -> None:
     if result.returncode or any(not (engine / "bin" / f"game-{renderer}.hl").is_file()
                                 for renderer in ("dx11", "dx12")):
         raise ValueError("The client could not be compiled. See the build output.")
-    (report / "client-built.json").write_text(json.dumps({"release": info["release"], "swf_sha256": wanted,
-        "engine_source": info["engine_source"], "air_pin": info["air_pin"]}, indent=2) + "\n", encoding="utf-8")
+    for renderer in ("dx11", "dx12"):
+        verify_menu(engine, report, renderer)
+    marker.write_text(json.dumps(build_record(info, wanted), indent=2) + "\n", encoding="utf-8")
 
 
 def publish(report: Path) -> None:
@@ -212,8 +259,8 @@ def publish(report: Path) -> None:
     kit = player_kit.DEFAULT_OUT
     marker = report / "client-built.json"
     info = json.loads((kit / "kit.json").read_bytes()) if (kit / "kit.json").is_file() else {}
-    expected_build = {"release": info.get("release"), "swf_sha256": wanted,
-                      "engine_source": player_release.engine_stamp.source_hash(ROOT), "air_pin": current["layer"][:8]}
+    expected_build = build_record({"release": info.get("release"),
+        "engine_source": player_release.engine_stamp.source_hash(ROOT), "air_pin": pins.pins()["commit"]}, wanted)
     if not marker.is_file() or json.loads(marker.read_bytes()) != expected_build:
         build_client(report)
         info = json.loads((kit / "kit.json").read_bytes())
@@ -226,7 +273,7 @@ def publish(report: Path) -> None:
     name = info["release"]
     print(f"Packaging tested local client and server release {name}...", flush=True)
     result = subprocess.run([sys.executable, "-u", str(ROOT / "tools" / "player_release.py"),
-                             "--product", "excalibur", "--no-build"], cwd=ROOT, env=env)
+                             "--product", "excalibur", "--no-build", "--release", name], cwd=ROOT, env=env)
     if result.returncode:
         raise ValueError("The release build failed. Resolve the build error before publishing.")
     folder = player_release.OUT / ("excalibur-" + name)
@@ -238,8 +285,10 @@ def publish(report: Path) -> None:
         path = folder / asset["asset"]
         if path.name != asset["asset"] or path.stat().st_size != asset["size"] or prepare_update.digest(path) != asset["sha256"]:
             raise ValueError("Release asset validation failed.")
-    for source in (ROOT, layer, server):
+    for name, source in (("engine", ROOT), ("layer", layer), ("server", server)):
         require_clean(source)
+        if run(["git", "rev-parse", "HEAD"], cwd=source) != current[name]:
+            raise ValueError(f"The {name} branch changed during packaging. Build and publish again.")
     print("Pushing committed layer, engine and server sources...", flush=True)
     git = ["git", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
            "-c", f"credential.username={owner}"]

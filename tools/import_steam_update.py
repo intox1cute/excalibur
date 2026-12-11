@@ -9,10 +9,11 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools import game_files, pins, prepare_update, version_match
+from tools import engine_aliases, game_files, pins, port_version_names, prepare_update, recovered_edits, version_match
 
 
 def read(path):
@@ -75,6 +76,49 @@ def aliases_for(old, symbols, names):
     return carried, unresolved
 
 
+def recover_methods(baseline: str, version: str, kit: Path, baseline_hash: str, target_hash: str) -> int:
+    work = kit.parent / "Work"
+    old_ffdec = work / "air" / "build" / "as3" / baseline / "ffdec" / "export-aliased" / "scripts"
+    old_swf = work / "air" / "versions" / baseline / "BrawlhallaAir.swf"
+    recipe = kit / "recovered" / f"{baseline}.json"
+    if not (old_swf.is_file() and old_ffdec.is_dir() and recipe.is_file()
+            and prepare_update.digest(old_swf) == baseline_hash):
+        raise ValueError("The installed baseline build workspace is missing. Rebuild the current game in the launcher before preparing a Steam update.")
+    engine_aliases.command_tree(version)
+    new_ffdec = engine_aliases.export_current(version)
+    old_files, new_files = recovered_edits.class_files(old_ffdec), recovered_edits.class_files(new_ffdec)
+    mapping = port_version_names.aliased_map(port_version_names.load_map(baseline, version), version)
+    translate = lambda body: port_version_names.translate_text(body, mapping)
+    methods = read(recipe)
+    destination = ROOT / "src" / "as3-recovered" / version
+    with tempfile.TemporaryDirectory() as temp:
+        fresh = Path(temp)
+        for name, edit in methods.items():
+            owner, method = edit["class"], edit["method"]
+            new_owner, new_method = translate(owner), translate(method)
+            old_path, new_path = old_files.get(owner), new_files.get(new_owner)
+            old = recovered_edits.method_text(old_path.read_text(encoding="utf-8"), method) if old_path else None
+            new = recovered_edits.method_text(new_path.read_text(encoding="utf-8"), new_method) if new_path else None
+            if old is None or new is None:
+                raise ValueError(f"Recovered method {name} is missing from the baseline or new Steam export.")
+            expected = translate(old)
+            restored = translate(recovered_edits.apply_one(edit, old))
+            if new != expected:
+                # This Steam build removed one condition from the existing item-spawn branch.
+                before, after = "if(!_loc13_ || _loc9_ == null)", "if(_loc9_ == null)"
+                reviewed = (name == "ItemManager.SpawnItem.as"
+                            and target_hash == "b2dd08d597d6634bd344dc1f6ac33898b14424e532026e03fa0f40fd9f180d52"
+                            and expected.count(before) == restored.count(before) == 1
+                            and new == expected.replace(before, after))
+                if not reviewed:
+                    raise ValueError(f"Steam changed recovered method {name}. Review the method before building the update.")
+                restored = restored.replace(before, after)
+            (fresh / f"{new_owner}.{new_method}.as").write_bytes(recovered_edits.encode(edit, restored))
+        recovered_edits.make(fresh, new_ffdec)
+        shutil.copytree(fresh, destination, dirs_exist_ok=True)
+    return len(methods)
+
+
 def prepare(report: Path, steam: Path, kit: Path) -> None:
     protocol = read(report / "protocol.json")
     snapshot = report / "snapshot"
@@ -82,6 +126,8 @@ def prepare(report: Path, steam: Path, kit: Path) -> None:
     if prepare_update.digest(swf) != protocol["steam_sha256"]:
         raise ValueError("The analyzed Steam snapshot changed. Prepare a new report.")
     version = target_version(steam, swf)
+    if version == protocol["baseline_version"] and protocol["same_swf"]:
+        raise ValueError("Steam and the installed client already use the same game build.")
     if not protocol["new_packet_class_found"] or not protocol["new_constants"]:
         raise ValueError("The new packet map could not be identified. See the protocol report.")
     source = game_files.files(steam)
@@ -119,6 +165,9 @@ def prepare(report: Path, steam: Path, kit: Path) -> None:
     names, _ = version_match.match_versions(baseline, version)
     old = read(symbols / f"{baseline}.aliases.json")
     carried, unresolved = aliases_for(old, read(symbol_file), names)
+    if unresolved:
+        preview = ", ".join(unresolved[:8])
+        raise ValueError(f"Could not match {len(unresolved)} client symbols. Review the symbol map: {preview}.")
     alias_file = symbols / f"{version}.aliases.json"
     if not alias_file.exists():
         write(alias_file, {**old, "game_version": version, "aliases": carried})
@@ -141,6 +190,8 @@ def prepare(report: Path, steam: Path, kit: Path) -> None:
         target = ROOT / path
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(layer / path, target)
+    recovered = recover_methods(baseline, version, kit, protocol["baseline_sha256"], protocol["steam_sha256"])
+    print(f"Verified {recovered} recovered methods for {version}.", flush=True)
     for source_tools, target_tools in ((kit / "engine" / "tools" / "haxe", ROOT / ".tools" / "haxe"),
                                        (kit / ".tools" / "haxelib", ROOT / ".tools" / "haxelib"),
                                        (kit / "air" / ".tools" / "ffdec", layer / ".tools" / "ffdec"),
@@ -152,7 +203,10 @@ def prepare(report: Path, steam: Path, kit: Path) -> None:
         if count != 1:
             raise ValueError(f"Unable to select the new build in {name}.")
         path.write_text(code, encoding="utf-8")
-    write(report / "client-import.json", {"target": version, "carried_aliases": len(carried), "unresolved_aliases": unresolved})
+    write(report / "client-import.json", {"target": version, "steam": str(steam),
+          "steam_sha256": protocol["steam_sha256"], "carried_aliases": len(carried),
+          "unresolved_aliases": unresolved, "recovered_methods": recovered})
+    write(ROOT / "build" / "update-toolkit.json", {"version": version, "kit": str(kit)})
     print(f"Client target: {version}. Carried aliases: {len(carried)}. Unresolved aliases: {len(unresolved)}.", flush=True)
 
 
@@ -163,7 +217,8 @@ def main():
     args = parser.parse_args()
     try:
         prepare(args.report.resolve(), args.steam.resolve(), args.kit.resolve())
-    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError,
+            engine_aliases.AliasError, recovered_edits.EditError) as error:
         print(f"Client preparation failed: {error}", file=sys.stderr)
         return 1
     return 0

@@ -28,6 +28,7 @@ import argparse
 import ast
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -40,8 +41,10 @@ if str(ROOT) not in sys.path:
 from tools import engine_stamp, game_files, port_base
 
 DEFAULT_OUT = ROOT / "build" / "player-kit"
-DEFAULT_ENGINE = Path(os.environ.get("EXCALIBUR_EXPORT_DIR") or ROOT.parent / "build" / "excalibur-engine")
 VERSION = "11.02.34"
+DEFAULT_ENGINE = Path(os.environ.get("EXCALIBUR_EXPORT_DIR") or (
+    ROOT / "build" / "verified-client" / VERSION if (ROOT / "build" / "update-toolkit.json").exists()
+    else ROOT.parent / "build" / "excalibur-engine"))
 
 METADATA = [
     "client/symbols/plain-names.json",
@@ -168,12 +171,53 @@ def refresh_engine(engine: Path) -> subprocess.CompletedProcess:
         return subprocess.CompletedProcess(command, process.wait(), "".join(tail), "")
 
 
+def update_toolkit() -> Path | None:
+    path = ROOT / "build" / "update-toolkit.json"
+    if not path.is_file():
+        return None
+    meta = json.loads(path.read_bytes())
+    if meta.get("version") != VERSION:
+        return None
+    kit = Path(meta["kit"]).resolve(strict=True)
+    old = json.loads((kit / "kit.json").read_bytes())
+    commit = old["port_commit"]
+    if not re.fullmatch(r"[0-9a-f]{7,40}", commit):
+        raise KitError("The installed toolkit has no valid engine source reference.")
+    if subprocess.run(["git", "diff", "--quiet", commit, "--", "port"], cwd=ROOT).returncode:
+        return None
+    return kit
+
+
+def refresh_from_toolkit(engine: Path, kit: Path) -> None:
+    for step in ("tree", "export"):
+        command = [sys.executable, "-u", "tools/port_version_build.py", "run", "--version", VERSION,
+                   "--", "excalibur_build.py", step, "--version", VERSION]
+        if subprocess.run(command, cwd=ROOT, env={**os.environ, "PYTHONUTF8": "1"}).returncode:
+            raise KitError(f"The client {step} step failed.")
+    engine.mkdir(parents=True, exist_ok=True)
+    source = ROOT / "build" / f"excalibur-{VERSION}" / "export" / "src"
+    target = engine / "excalibur-src"
+    if target.exists():
+        if not (engine / engine_stamp.STAMP).is_file():
+            raise KitError(f"Choose a fresh export folder. An incomplete export already exists in {engine}.")
+        shutil.rmtree(target)
+    copy(kit / "engine", engine)
+    copy(source, target)
+    from tools import player_engine
+    player_engine.check_map_runtime(engine / "runtime", target)
+    engine_stamp.write(engine, ROOT, VERSION)
+
+
 def check_engine(engine: Path, refresh: bool = True) -> None:
     problem = engine_stamp.stale(engine, ROOT, VERSION)
     if not problem:
         return
     if not refresh:
         raise KitError(f"{engine}: {problem}. refresh it first:\n  {refresh_command(engine)}")
+    if kit := update_toolkit():
+        print("Preparing the new game code with the installed engine toolkit...", flush=True)
+        refresh_from_toolkit(engine, kit)
+        return
     print(f"player kit: {engine}: {problem}; exporting it again", flush=True)
     started = time.monotonic()
     out = refresh_engine(engine)
@@ -212,7 +256,13 @@ def build(out: Path, engine: Path, server: str | None = None, release: str | Non
         if not (repo / src).exists():
             raise KitError(f"missing {repo / src}")
         copy(repo / src, air / dst)
-    rabcdasm_notice(repo, air / ".tools" / "rabcdasm")
+    toolkit = update_toolkit()
+    if toolkit:
+        for name in ("COPYING", "rabcdasm-source.zip", "README.txt"):
+            rel = Path("air") / ".tools" / "rabcdasm" / name
+            copy(toolkit / rel, out / rel)
+    else:
+        rabcdasm_notice(repo, air / ".tools" / "rabcdasm")
     layer = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", commit, "src/platform", "src/mods",
                             "examples/mods"], capture_output=True)
     if layer.returncode != 0:
@@ -250,11 +300,15 @@ def build(out: Path, engine: Path, server: str | None = None, release: str | Non
     for item in (out / "engine" / "bin-vulkan").iterdir():
         if item.name not in ("d3d11.dll", "dxgi.dll"):
             shutil.rmtree(item) if item.is_dir() else item.unlink()
-    for built in launcher():
-        copy(built, out / "launcher" / built.name)
-    unpack_runtime(ROOT / RUNTIMES["python"], out / "python")
-    if not jlink_runtime(out / "jre"):
-        unpack_runtime(ROOT / RUNTIMES["jre"], out / "jre")
+    if toolkit:
+        for name in ("launcher", "python", "jre"):
+            copy(toolkit / name, out / name)
+    else:
+        for built in launcher():
+            copy(built, out / "launcher" / built.name)
+        unpack_runtime(ROOT / RUNTIMES["python"], out / "python")
+        if not jlink_runtime(out / "jre"):
+            unpack_runtime(ROOT / RUNTIMES["jre"], out / "jre")
     if (ROOT / "tools" / "player_engine.py").exists():
         copy(ROOT / "tools" / "player_engine.py", out / "player_engine.py")
     problems = audit(out)
