@@ -195,7 +195,7 @@ def verify_menu(engine: Path, report: Path, renderer: str) -> None:
 
 def build_record(info: dict, wanted: str) -> dict:
     return {"release": info["release"], "swf_sha256": wanted, "engine_source": info["engine_source"],
-            "air_pin": info["air_pin"], "menu_verified": ["dx11", "dx12"]}
+            "air_pin": info["air_pin"], "source_commit": player_release.head(ROOT), "menu_verified": ["dx11", "dx12"]}
 
 
 def build_client(report: Path) -> None:
@@ -219,6 +219,22 @@ def build_client(report: Path) -> None:
     for renderer in ("dx11", "dx12"):
         verify_menu(engine, report, renderer)
     marker.write_text(json.dumps(build_record(info, wanted), indent=2) + "\n", encoding="utf-8")
+
+
+def install_preview(report: Path) -> None:
+    wanted, _, _ = preflight(report, clean=False)
+    kit = player_kit.DEFAULT_OUT
+    info = json.loads((kit / "kit.json").read_bytes())
+    marker = json.loads((report / "client-built.json").read_bytes())
+    if (marker != build_record(info, wanted) or info["game"] != player_kit.VERSION
+            or info["engine_source"] != player_release.engine_stamp.source_hash(ROOT)):
+        raise ValueError("Build and verify the client before testing it online.")
+    preview = report / "Preview" / "Game"
+    result = subprocess.run([sys.executable, "-u", str(kit / "player_engine.py"), "install",
+                             "--game", str(preview), "--work", str(report / "Preview" / "Work")],
+                            cwd=kit)
+    if result.returncode:
+        raise ValueError("The preview installation failed. See the build output.")
 
 
 def publish(report: Path) -> None:
@@ -315,11 +331,16 @@ def main() -> int:
     parser.add_argument("--status", action="store_true", help="print source repository status without changing anything")
     parser.add_argument("--commit-reviewed", action="store_true", help="commit reviewed source changes locally; never push")
     parser.add_argument("--build-client", action="store_true", help="build the committed client for both renderers; never publish")
+    parser.add_argument("--install-preview", action="store_true", help="install the tested kit into this report's separate game copy")
     parser.add_argument("--message", default="Apply reviewed Brawlhalla game update", help="commit message for --commit-reviewed")
     args = parser.parse_args()
     try:
         if args.status:
             print(json.dumps(source_status(), indent=2), flush=True)
+        elif args.install_preview:
+            if args.report is None:
+                raise ValueError("--report is required with --install-preview.")
+            install_preview(args.report.resolve(strict=True))
         elif args.build_client:
             if args.report is None:
                 raise ValueError("--report is required with --build-client.")

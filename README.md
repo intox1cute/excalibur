@@ -54,6 +54,8 @@ The import generates new symbol and packet maps, carries existing names and veri
 across the patch and selects the Steam target. Review unresolved symbols and changed server packet
 layouts before committing. **Apply game tables locally** updates the local hosted server data.
 **Build client locally** compiles both renderers and checks that the main menu loads in each.
+**Test online** installs that kit into a separate copy for this update and launches the
+game through the owner's existing Discord session. Use it to check a match before publishing.
 **Publish to GitHub** checks the analyzed SWF and archives against the build inputs,
 checks the local build, pushes committed main/engine/server sources and publishes both ZIPs
 and excalibur.json to your configured GitHub repository. Players then receive Update.

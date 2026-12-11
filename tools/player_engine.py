@@ -93,7 +93,8 @@ def run(cmd: list[str], cwd: Path, log: Path) -> None:
 def link_dir(link: Path, target: Path) -> None:
     link.parent.mkdir(parents=True, exist_ok=True)
     if os.name == "nt":
-        out = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], capture_output=True, text=True)
+        out = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)],
+                             capture_output=True, encoding="oem", errors="replace")
         if out.returncode != 0:
             raise Failed(f"mklink /J {link}: {out.stdout}{out.stderr}")
     else:
