@@ -328,7 +328,7 @@ package bh.platform.net
                PrivateServer.log("match report: rating " + change.before + " -> " + change.after);
                RatingExtras.change = change;
             }
-            else
+            else if(PrivateServer.ownerDiagnostics)
             {
                DummyDrift.show(message,6000);
             }
