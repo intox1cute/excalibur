@@ -85,17 +85,24 @@ def packet_classes(blocks: list[bytes]) -> dict[str, dict[str, int]]:
     found = {}
     for block in blocks:
         abc = methods.Abc(block)
+        class_names = {abc.class_name(i) for i in range(len(abc.classes))}
+        packet_fields = {}
         for index, cls in enumerate(abc.classes):
             fields = {abc.mn(t["name"]).rsplit(":", 1)[-1] for t in cls["traits"]}
-            if sum(name.startswith("PKTTYPE_") for name in fields) < 2:
-                continue
-            name = abc.class_name(index)
-            values = {}
-            for key, method in methods.method_keys(abc).items():
-                if key.endswith(("/init", "/cinit", " init")):
-                    constant_assignments(methods.normalize(abc, method)["code"] or [], {name}, values)
-            if values:
-                found[name] = {field: value for (owner, field), value in values.items() if owner == name and field in fields}
+            if sum(name.startswith("PKTTYPE_") for name in fields) >= 2:
+                packet_fields[abc.class_name(index)] = fields
+        if not packet_fields:
+            continue
+        values = {}
+        initializers = methods.method_keys(abc)
+        # Packet numbering can start from a constant in another class's script initializer.
+        for key, method in sorted(initializers.items(), key=lambda item: not item[0].startswith("script ")):
+            if key.endswith(("/init", "/cinit", " init")):
+                constant_assignments(methods.normalize(abc, method)["code"] or [], class_names, values)
+        for name, fields in packet_fields.items():
+            numbers = {field: value for (owner, field), value in values.items() if owner == name and field in fields}
+            if numbers:
+                found[name] = numbers
     return found
 
 
