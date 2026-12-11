@@ -206,10 +206,15 @@ def refresh_from_toolkit(engine: Path, kit: Path) -> None:
     from tools import player_engine
     player_engine.check_map_runtime(engine / "runtime", target)
     engine_stamp.write(engine, ROOT, VERSION)
+    (engine / "layer-commit.txt").write_text(pin()[1], encoding="utf-8")
 
 
 def check_engine(engine: Path, refresh: bool = True) -> None:
     problem = engine_stamp.stale(engine, ROOT, VERSION)
+    if not problem and refresh and update_toolkit():
+        layer_stamp = engine / "layer-commit.txt"
+        if not layer_stamp.is_file() or layer_stamp.read_text(encoding="utf-8") != pin()[1]:
+            problem = "the verified export must be rebuilt for the current game layer"
     if not problem:
         return
     if not refresh:
