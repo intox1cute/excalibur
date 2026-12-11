@@ -410,7 +410,7 @@ def refresh_export() -> int:
     print("port/runtime changed since the last export: re-exporting the engine (port_raw_export.py --no-build)")
     from tools import port_raw_export
     return port_raw_export.main(["--out", str(RAW_GAME.parent), "--openfl-engine", str(ENGINE), "--openfl-only",
-                                 "--no-build"])
+                                 "--convert", "--no-build"])
 
 
 def runtime_stale() -> str | None:

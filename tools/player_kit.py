@@ -147,7 +147,8 @@ def copy(src: Path, dst: Path) -> None:
 
 def refresh_args(engine: Path) -> list[str]:
     return ["tools/port_version_build.py", "run", "--version", VERSION, "--", "excalibur_export.py", "--out",
-            engine.as_posix(), "--install-source", f"build/game-test/port-{VERSION}", "--no-build"]
+            engine.as_posix(), "--version", VERSION, "--refresh", "--install-source",
+            str(ROOT / "versions" / VERSION), "--no-build"]
 
 
 def refresh_command(engine: Path) -> str:

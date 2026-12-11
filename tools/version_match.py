@@ -223,8 +223,9 @@ def match_versions(a: str, b: str, root: Path | None = None,
     if names is None:
         missing = [s for s in swfs if not s.exists()]
         if missing:
-            raise FileNotFoundError(f"{missing[0]}: no cached match of these versions ({cache.name}) to use without it")
-        names, pairs = match(*(compare_methods.collect(compare_methods.swf_blocks(s)) for s in swfs))
+            names, pairs = cached_bridge(a, b, root, swfs, digest)
+        else:
+            names, pairs = match(*(compare_methods.collect(compare_methods.swf_blocks(s)) for s in swfs))
         cache.parent.mkdir(parents=True, exist_ok=True)
         cache.write_text(json.dumps({"sha256": digest, "algorithm": ALGORITHM, "names": names, "pairs": pairs}),
                          encoding="utf-8")
@@ -240,6 +241,23 @@ def match_versions(a: str, b: str, root: Path | None = None,
             for kind in ("packets", "handlers"):
                 names = apply_packets(names, match_packets(data[0].get(kind, {}), data[1].get(kind, {}), names))
     return names, pairs
+
+
+def cached_bridge(a, b, root, swfs, digest):
+    """Carry source names through a verified cached match to an installed intermediate build."""
+    if not swfs[0].exists() and swfs[1].exists():
+        for cached in sorted((root / "build" / "version-match").glob(f"{a}_to_*.json"), reverse=True):
+            middle = cached.stem.removeprefix(f"{a}_to_")
+            if middle in (a, b) or not (root / "versions" / middle / "BrawlhallaAir.swf").is_file():
+                continue
+            previous = json.loads(cached.read_bytes())
+            if previous.get("sha256", [None])[0] != digest[0] or previous.get("algorithm") != ALGORITHM:
+                continue
+            first_names, first_pairs = match_versions(a, middle, root)
+            next_names, next_pairs = match_versions(middle, b, root)
+            return ({old: next_names[mid] for old, mid in first_names.items() if mid in next_names},
+                    {old: next_pairs[mid] for old, mid in first_pairs.items() if mid in next_pairs})
+    raise FileNotFoundError(f"No matching source file or verified intermediate mapping for {a} → {b}.")
 
 
 def apply_packets(names: dict[str, str], found: dict[str, str]) -> dict[str, str]:

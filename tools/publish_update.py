@@ -98,7 +98,7 @@ def commit_reviewed(report: Path, message: str) -> None:
         if not staged:
             continue
         run(["git", "-c", "user.name=Excalibur", "-c", "user.email=excalibur@noreply.invalid",
-             "commit", "-m", message.strip()], repo)
+             "commit", "-m", message.strip() + " [skip ci]"], repo)
         commits[str(state["name"])] = run(["git", "rev-parse", "HEAD"], repo)
 
     (report / "reviewed.json").write_text(
@@ -154,6 +154,26 @@ def preflight(report: Path) -> tuple[str, Path, Path]:
     return wanted, layer, server
 
 
+def build_client(report: Path) -> None:
+    wanted, _, _ = preflight(report)
+    repo = player_release.repos().get("excalibur")
+    gh = shutil.which("gh") or str(ROOT / "build" / "github-cli" / "bin" / "gh.exe")
+    if Path(gh).is_file():
+        os.environ["PATH"] = str(Path(gh).parent) + os.pathsep + os.environ.get("PATH", "")
+    else:
+        repo = None
+    name = player_release.next_release(repo, "excalibur", player_release.head(ROOT))
+    info = player_kit.build(player_kit.DEFAULT_OUT, player_kit.DEFAULT_ENGINE, release=name)
+    engine = player_kit.DEFAULT_ENGINE.resolve()
+    print("Compiling the release client for DirectX 11 and DirectX 12...", flush=True)
+    result = subprocess.run(["cmd", "/c", str(engine / "build.bat")], cwd=engine)
+    if result.returncode or any(not (engine / "bin" / f"game-{renderer}.hl").is_file()
+                                for renderer in ("dx11", "dx12")):
+        raise ValueError("The client could not be compiled. See the build output.")
+    (report / "client-built.json").write_text(json.dumps({"release": info["release"], "swf_sha256": wanted,
+        "engine_source": info["engine_source"], "air_pin": info["air_pin"]}, indent=2) + "\n", encoding="utf-8")
+
+
 def publish(report: Path) -> None:
     wanted, layer, server = preflight(report)
     repo = player_release.repos().get("excalibur", "")
@@ -168,12 +188,7 @@ def publish(report: Path) -> None:
         raise ValueError("Install GitHub CLI (gh) before publishing.")
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
     if not env.get("GH_TOKEN") and not env.get("GITHUB_TOKEN"):
-        request = f"protocol=https\nhost=github.com\nusername={owner}\n\n"
-        result = subprocess.run(["git", "credential", "fill"], input=request, text=True, capture_output=True, env=env)
-        credentials = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
-        if result.returncode or not credentials.get("password"):
-            raise ValueError(f"Sign in to GitHub as {owner} using Git Credential Manager or gh auth login.")
-        env["GH_TOKEN"] = credentials["password"]
+        run([gh, "auth", "switch", "--hostname", "github.com", "--user", owner], env=env)
     if run([gh, "api", "user", "--jq", ".login"], env=env).casefold() != owner.casefold():
         raise ValueError(f"Sign in to GitHub as {owner} before publishing.")
     env["PATH"] = str(Path(gh).parent) + os.pathsep + env.get("PATH", "")
@@ -195,9 +210,13 @@ def publish(report: Path) -> None:
         if remote_server == current["server"]:
             raise ValueError(f"The same engine, layer and server sources are already published as {tag}.")
     kit = player_kit.DEFAULT_OUT
-    if not (kit / "kit.json").is_file():
-        raise ValueError("Build and test the client locally before publishing (tools/player_kit.py build).")
-    info = json.loads((kit / "kit.json").read_bytes())
+    marker = report / "client-built.json"
+    info = json.loads((kit / "kit.json").read_bytes()) if (kit / "kit.json").is_file() else {}
+    expected_build = {"release": info.get("release"), "swf_sha256": wanted,
+                      "engine_source": player_release.engine_stamp.source_hash(ROOT), "air_pin": current["layer"][:8]}
+    if not marker.is_file() or json.loads(marker.read_bytes()) != expected_build:
+        build_client(report)
+        info = json.loads((kit / "kit.json").read_bytes())
     if info.get("game") != player_kit.VERSION or info.get("engine_source") != player_release.engine_stamp.source_hash(ROOT):
         raise ValueError("The local client kit is stale. Build and test it again before publishing.")
     if info.get("server") != player_kit.default_server():
@@ -222,7 +241,8 @@ def publish(report: Path) -> None:
     for source in (ROOT, layer, server):
         require_clean(source)
     print("Pushing committed layer, engine and server sources...", flush=True)
-    git = ["git", "-c", f"credential.username={owner}"]
+    git = ["git", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
+           "-c", f"credential.username={owner}"]
     run(git + ["fetch", "--no-tags", str(layer), "HEAD"], env=env)
     run(git + ["push", "--atomic", "origin", "HEAD:refs/heads/engine", "FETCH_HEAD:refs/heads/main"], env=env)
     run(git + ["push", "origin", "HEAD:refs/heads/main"], cwd=server, env=env)
@@ -245,11 +265,16 @@ def main() -> int:
     parser.add_argument("--report", type=Path)
     parser.add_argument("--status", action="store_true", help="print source repository status without changing anything")
     parser.add_argument("--commit-reviewed", action="store_true", help="commit reviewed source changes locally; never push")
+    parser.add_argument("--build-client", action="store_true", help="build the committed client for both renderers; never publish")
     parser.add_argument("--message", default="Apply reviewed Brawlhalla game update", help="commit message for --commit-reviewed")
     args = parser.parse_args()
     try:
         if args.status:
             print(json.dumps(source_status(), indent=2), flush=True)
+        elif args.build_client:
+            if args.report is None:
+                raise ValueError("--report is required with --build-client.")
+            build_client(args.report)
         elif args.commit_reviewed:
             if args.report is None:
                 raise ValueError("--report is required with --commit-reviewed.")
