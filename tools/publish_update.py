@@ -301,10 +301,10 @@ def publish(report: Path) -> None:
         path = folder / asset["asset"]
         if path.name != asset["asset"] or path.stat().st_size != asset["size"] or prepare_update.digest(path) != asset["sha256"]:
             raise ValueError("Release asset validation failed.")
-    for name, source in (("engine", ROOT), ("layer", layer), ("server", server)):
+    for component, source in (("engine", ROOT), ("layer", layer), ("server", server)):
         require_clean(source)
-        if run(["git", "rev-parse", "HEAD"], cwd=source) != current[name]:
-            raise ValueError(f"The {name} branch changed during packaging. Build and publish again.")
+        if run(["git", "rev-parse", "HEAD"], cwd=source) != current[component]:
+            raise ValueError(f"The {component} branch changed during packaging. Build and publish again.")
     print("Pushing committed layer, engine and server sources...", flush=True)
     git = ["git", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
            "-c", f"credential.username={owner}"]
