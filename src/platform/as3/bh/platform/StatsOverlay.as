@@ -24,7 +24,7 @@ package bh.platform
             "frame is a drop."],
          ["overlayPing","PING",true,"The round trip to the other player in a P2P match (the slowest one with more " +
             "players), measured every second."],
-         ["overlayNetwork","P2P DETAILS",true,"In a P2P match: the path (direct, or through the server's relay), the input " +
+         ["overlayNetwork","P2P DETAILS",true,"In a P2P match: the direct connection, the input " +
             "delay chosen from the ping, rollbacks so far and the longest one, times this PC waited for a late input, and " +
             "the desync check (OK, or DESYNC when the two PCs' matches differ), and MODS DIFFER when the other player runs other content mods."],
          ["overlayClock","CLOCK",false,"The time of day."],

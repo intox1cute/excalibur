@@ -362,7 +362,8 @@ package bh.platform.net
          }
          var addresses:Array = localAddresses();
          var hello:NetPacket = new NetPacket(P2P_HELLO);
-         hello.writeUint(socket.localPort);
+         // Low 16 bits remain the UDP port for older servers.
+         hello.writeUint(uint(socket.localPort) | 0x10000);
          hello.writeUint(addresses.length);
          for each(var a:String in addresses)
          {
@@ -515,7 +516,7 @@ package bh.platform.net
       {
          return {"id":id,"port":0,"addresses":[],"direct":null,"directPort":0,"rtt":-1,"heard":getTimer(),
             "confirmed":0,"ack":-1,"applied":-1,"pending":[],"state":null,"gone":false,"name":"player " + id,
-            "botPending":{},"botApplied":{},"samples":[]};
+            "botPending":{},"botApplied":{},"samples":[],"routes":[],"probes":0,"requests":0,"reverseAt":-1000,"probeErrors":0};
       }
 
       private static function usesDirect(peer:Object) : Boolean
@@ -641,6 +642,7 @@ package bh.platform.net
             tokenHi = packet.readUint();
             tokenLo = packet.readUint();
             var n:uint = packet.readUint();
+            var updated:Object = {};
             for(var i:uint = 0; i < n; i++)
             {
                var id:uint = packet.readUint();
@@ -657,18 +659,31 @@ package bh.platform.net
                   peer = peers[id] = newPeer(id);
                   peerCount++;
                }
-               if(peer.port != 0 && peer.port != port)
+               // One record per candidate port. Keep a validated route during a discovery refresh.
+               if(updated[id] == null)
                {
-                  peer.direct = null;
-                  peer.directPort = 0;
-                  peer.rtt = -1;
-                  peer.heard = getTimer();
-                  peer.samples = [];
+                  updated[id] = true;
+                  peer.routes = [];
+                  if(peer.direct != null && getTimer() - int(peer.heard) > 2000)
+                  {
+                     peer.direct = null;
+                     peer.directPort = 0;
+                     peer.rtt = -1;
+                     peer.samples = [];
+                     peer.heard = getTimer();
+                  }
                }
                peer.port = port;
                peer.addresses = addresses;
+               if(port > 0 && port <= 65535 && peer.routes.length < 2)
+               {
+                  peer.routes.push({"port":port,"hosts":addresses});
+               }
             }
-            lastRegister = 0;
+            lastRegister = getTimer();
+            sendRegister();
+            lastPing = lastRegister;
+            pingCandidates(lastPing);
             PrivateServer.log("P2P room " + room + ": addresses of " + n + " player(s), UDP discovery on port " + discoveryPort);
 
          }
@@ -697,6 +712,8 @@ package bh.platform.net
          {
             if(!candidate.gone && !usesDirect(candidate) && now - int(candidate.heard) > GIVE_UP && PeerTraining.inMatch())
             {
+               PrivateServer.log("Direct timeout: peer " + candidate.id + ", routes " + candidate.routes.length +
+                  ", probes " + candidate.probes + ", incoming pings " + candidate.requests + ", send errors " + candidate.probeErrors);
                end("direct UDP unavailable");
                PeerTraining.leaveMatch();
                Modal.show(LOST_TITLE,"Could not connect directly to " + candidate.name + ". Check UDP, NAT and firewall settings.");
@@ -1732,7 +1749,7 @@ package bh.platform.net
             lastRegister = now;
             sendRegister();
          }
-         if(now - lastPing >= 250)
+         if(now - lastPing >= 100)
          {
             lastPing = now;
             pingCandidates(now);
@@ -1937,19 +1954,38 @@ package bh.platform.net
                }
                continue;
             }
-            for each(var address:String in peer.addresses)
+            for each(var route:Object in peer.routes)
             {
-               try
+               for each(var address:String in route.hosts)
                {
-                  var b:ByteArray = datagram(PING);
-                  b.writeUnsignedInt(uint(now));
-                  socket.send(b,0,0,address,peer.port);
-               }
-               catch(e:Error)
-               {
+                  probe(peer,address,int(route.port),now);
                }
             }
          }
+      }
+
+      private static function probe(peer:Object, address:String, port:int, now:int) : void
+      {
+         try
+         {
+            var b:ByteArray = datagram(PING);
+            b.writeUnsignedInt(uint(now));
+            socket.send(b,0,0,address,port);
+            peer.probes++;
+         }
+         catch(e:Error)
+         {
+            peer.probeErrors++;
+         }
+      }
+
+      private static function knownAddress(peer:Object, address:String) : Boolean
+      {
+         for each(var route:Object in peer.routes)
+         {
+            if(route.hosts.indexOf(address) >= 0) return true;
+         }
+         return false;
       }
 
       private static function onDatagram(e:DatagramSocketDataEvent) : void
@@ -1982,6 +2018,8 @@ package bh.platform.net
             {
                return;
             }
+            if(pipe == null && (type == PING || type == PONG) && peer.direct != srcAddress &&
+               !knownAddress(peer,srcAddress)) return;
             receivedCount++;
             if(pipe != null || (peer.direct == srcAddress && peer.directPort == srcPort))
             {
@@ -2010,6 +2048,15 @@ package bh.platform.net
                else
                {
                   socket.send(pong,0,0,srcAddress,srcPort);
+                  peer.requests++;
+                  // A NAT may use a different port for each destination. Confirm the observed
+                  // endpoint with our own round trip, even if the advertised port never answers.
+                  var reverseNow:int = getTimer();
+                  if(peer.direct == null && reverseNow - int(peer.reverseAt) >= 250)
+                  {
+                     peer.reverseAt = reverseNow;
+                     probe(peer,srcAddress,srcPort,reverseNow);
+                  }
                }
             }
             else if(type == PONG)
