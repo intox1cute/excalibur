@@ -192,6 +192,8 @@ package bh.platform.net
       private static var sendList:Array = [];
       private static var sendSent:Array = [];
       private static var syncedMs:Number = 0;
+      // Tenths of a millisecond retained across frames, including sub-10 ms frames.
+      private static var clockTenths:int = 0;
       private static var timeStarted:Boolean = false;
       private static var pingTimer:Timer;
 
@@ -402,6 +404,7 @@ package bh.platform.net
          heldLate = uint.MAX_VALUE;
          rolledAt = -1;
          syncedMs = 0;
+         clockTenths = 0;
          timeStarted = false;
          delayFromPing = false;
          lastPos = {};
@@ -885,9 +888,9 @@ package bh.platform.net
                waitingOn = peer;
             }
          }
-         if(rollback && elapsed > 0 && elapsed < 100)
+         if(rollback && !Rejoin.active && elapsed >= 0 && elapsed < 100)
          {
-            syncClock(core,start,now,elapsed);
+            syncClock(core,start,now);
          }
          if(rollback && diagnosed < DIAGNOSE)
          {
@@ -1216,29 +1219,45 @@ package bh.platform.net
          }
       }
 
-      private static function syncClock(core:Object, start:Number, now:int, elapsed:int) : void
+      private static function syncClock(core:Object, start:Number, now:int) : void
       {
-         var mine:Number = Number(uint(core.mServerTimeThisTick)) - start;
+         var tick:Number = Number(uint(core.mServerTimeThisTick));
+         var advance:int = int(tick - Number(uint(core.mServerTimeLastTick)));
+         if(advance <= 0 || advance >= 100 || tick <= start)
+         {
+            return;
+         }
+         var mine:Number = tick - start;
          var ahead:Number = 0;
          for each(var peer:Object in peers)
          {
-            if(peer.gone || peer.theirNow == null)
+            if(peer.gone || peer.theirNow == null || Number(peer.theirNow) <= 0)
             {
                continue;
             }
             var rtt:int = bestRtt(peer);
-            var theirs:Number = Number(peer.theirNow) + (now - int(peer.theirNowAt)) + (rtt >= 0 ? rtt / 2 : 0);
+            var age:int = now - int(peer.theirNowAt);
+            if(rtt < 0 || age < 0 || age > MAX_PREDICT)
+            {
+               continue;
+            }
+            var theirs:Number = Number(peer.theirNow) + age + rtt / 2;
             ahead = Math.max(ahead,mine - theirs);
          }
-         if(ahead > 16)
+         if(ahead <= 16)
          {
-            var cut:Number = Math.min(ahead - 16,elapsed * 0.1);
-            if(cut >= 1)
-            {
-               core.mServerTimeThisTick = uint(core.mServerTimeThisTick) - uint(cut);
-               syncedMs += uint(cut);
-               holdCountdown(uint(cut));
-            }
+            clockTenths = 0;
+            return;
+         }
+         // Budget 10% of actual game-clock progress, never rewinding a simulated tick.
+         clockTenths += advance;
+         var cut:int = Math.min(int(ahead - 16),int(clockTenths / 10));
+         clockTenths %= 10;
+         if(cut > 0)
+         {
+            core.mServerTimeThisTick = uint(tick - cut);
+            syncedMs += cut;
+            holdCountdown(uint(cut));
          }
       }
 
@@ -1825,7 +1844,7 @@ package bh.platform.net
          var smoothing:Boolean = rollback && PrivateServer.p2pSmoothing;
          if(smoothing)
          {
-            NetTune.smoothingMs = uint(Math.max(NetTune.smoothingMs,NetTune.smoothingFor(worst)));
+            NetTune.smoothingMs = uint(PrivateServer.p2pSmoothingMs);
             Smoothing.setMs(NetTune.smoothingMs);
          }
          var path:String = "direct";
@@ -1833,18 +1852,6 @@ package bh.platform.net
          PrivateServer.log("P2P room " + room + ": network settings for the match: " + text.join("; ") + " (" + worst.samples +
             " round trips, 90th percentile " + worst.p90 + " ms)");
          NetTune.show(text);
-      }
-
-      private static function agreeSmoothing(peer:Object, wanted:uint) : void
-      {
-         if(wanted <= NetTune.smoothingMs || !(rollback && PrivateServer.p2pSmoothing) || wanted > 200)
-         {
-            return;
-         }
-         NetTune.smoothingMs = wanted;
-         Smoothing.setMs(wanted);
-         PrivateServer.log("P2P room " + room + ": smoothing raised to " + wanted + " ms to match " + peer.name + "'s");
-         NetTune.update(2,"Rollback on, smoothing " + wanted + " ms (matched to " + peer.name + ")");
       }
 
 
@@ -1937,7 +1944,7 @@ package bh.platform.net
                      var p:ByteArray = datagram(PING);
                      p.writeUnsignedInt(uint(now));
                      p.writeShort(delay);
-                     p.writeShort(NetTune.smoothingMs);
+                     p.writeShort(uint(PrivateServer.p2pSmoothingMs));
                      if(pipe != null)
                      {
                         sendTo(peer,p);
@@ -2039,7 +2046,7 @@ package bh.platform.net
                }
                if(b.bytesAvailable >= 2 && !warming)
                {
-                  agreeSmoothing(peer,b.readUnsignedShort());
+                  b.readUnsignedShort(); // Legacy smoothing proposal, never override the fixed setting.
                }
                if(pipe != null)
                {
@@ -2105,8 +2112,12 @@ package bh.platform.net
             {
                var through:int = int(b.readUnsignedInt());
                var ack:int = int(b.readUnsignedInt());
-               peer.theirNow = b.readUnsignedInt();
-               peer.theirNowAt = getTimer();
+               var peerTime:uint = b.readUnsignedInt();
+               if(peer.theirNow == null || peerTime > Number(peer.theirNow))
+               {
+                  peer.theirNow = peerTime;
+                  peer.theirNowAt = getTimer();
+               }
                var n:int = b.readUnsignedShort();
                if(ack > peer.ack)
                {
