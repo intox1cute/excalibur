@@ -216,7 +216,12 @@ package bh.platform.net
          // across the entire checkpoint, preserving zero, repeats and power IDs.
          h = fnv(h,bytes,FLAGS_AT + 4,278);
          h = instanceHash(h,bytes,278,instances);
-         h = fnv(h,bytes,280,GFX_AT);
+         // A replayed KO can allocate another local announcer event number.
+         // Keep the KO timestamp, presence of the event, placement and stocks.
+         h = fnv(h,bytes,280,344);
+         var pendingKO:int = (int(bytes[344]) | int(bytes[345]) | int(bytes[346]) | int(bytes[347])) != 0 ? 1 : 0;
+         h = uint((h ^ pendingKO) * 16777619);
+         h = fnv(h,bytes,348,GFX_AT);
          h = fnv(h,bytes,GFX_AT + 4,FIXED);
          if(statsAt >= 0 && statsAt <= statsEnd && n > 0 && n <= 50)
          {
