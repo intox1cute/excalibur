@@ -292,7 +292,14 @@ BUILD_KEY = "build-key.txt"
 
 def build_key(*parts: Path) -> str:
     h = hashlib.sha256(VERSION.encode())
-    for part in (KIT / "kit.json", *parts):
+    inputs = kit_info().get("client_inputs_sha256")
+    if isinstance(inputs, str) and re.fullmatch(r"[0-9a-f]{64}", inputs):
+        h.update(bytes.fromhex(inputs))
+        h.update(bytes.fromhex(expected_swf()))
+    else:
+        # Older kits only have the original, release-specific cache key.
+        parts = (KIT / "kit.json", *parts)
+    for part in parts:
         h.update(part.read_bytes() if part.exists() else b"-")
     return h.hexdigest()
 

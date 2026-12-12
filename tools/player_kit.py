@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
 import json
 import os
 import re
@@ -236,6 +237,21 @@ def check_engine(engine: Path, refresh: bool = True) -> None:
     print(f"player kit: exported {engine} again in {time.monotonic() - started:.0f} s", flush=True)
 
 
+def client_inputs_hash(folder: Path) -> str:
+    # Compute once during packaging. Release metadata and the server address
+    # are applied at install time and do not affect the compiled client.
+    digest = hashlib.sha256()
+    for path in sorted(folder.rglob("*")):
+        relative = path.relative_to(folder)
+        if relative.as_posix() in ("kit.json", "server.json") or "__pycache__" in relative.parts:
+            continue
+        if path.is_file():
+            digest.update(relative.as_posix().encode("utf-8") + b"\0")
+            with path.open("rb") as source:
+                digest.update(hashlib.file_digest(source, "sha256").digest())
+    return digest.hexdigest()
+
+
 def build(out: Path, engine: Path, server: str | None = None, release: str | None = None) -> dict:
     started = time.monotonic()
     check_engine(engine)
@@ -326,6 +342,7 @@ def build(out: Path, engine: Path, server: str | None = None, release: str | Non
     (out / "server.json").write_text(json.dumps({"host": host, "port": int(port)}) + "\n", encoding="utf-8")
     port_commit = git(ROOT, "rev-parse", "--short", "HEAD").decode().strip()
     info = {"release": release or time.strftime("%Y.%m.%d-") + port_commit, "game": VERSION, "air_pin": commit,
+            "client_inputs_sha256": client_inputs_hash(out),
             "minimum_app": "20261211-02",
             "port_commit": port_commit, "engine_source": engine_stamp.source_hash(ROOT),
             "server": f"{host}:{port}", "built": time.strftime("%Y-%m-%d %H:%M:%S"),
