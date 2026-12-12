@@ -343,7 +343,7 @@ def build(out: Path, engine: Path, server: str | None = None, release: str | Non
     port_commit = git(ROOT, "rev-parse", "--short", "HEAD").decode().strip()
     info = {"release": release or time.strftime("%Y.%m.%d-") + port_commit, "game": VERSION, "air_pin": commit,
             "client_inputs_sha256": client_inputs_hash(out),
-            "minimum_app": "20261211-02",
+            "minimum_app": "20261212-03",
             "port_commit": port_commit, "engine_source": engine_stamp.source_hash(ROOT),
             "server": f"{host}:{port}", "built": time.strftime("%Y-%m-%d %H:%M:%S"),
             "game_files": game_files.fingerprint(ROOT / "versions" / VERSION),

@@ -184,7 +184,7 @@ def release_excalibur(a: argparse.Namespace, repo: str | None) -> tuple[str, lis
                 "minimum_app": info.get("minimum_app"),
                 "game_files": info.get("game_files") or game_files.fingerprint(ROOT / "versions" / info["game"]),
                 "game_file_list": info.get("game_file_list") or game_files.listing(ROOT / "versions" / info["game"]),
-                "port_commit": info.get("port_commit"), "server": info["server"], **asset(kit),
+                "port_commit": info.get("port_commit"), "server": info["server"], "client_package": asset(kit),
                 "server_package": asset(server), "built": info["built"]}
     return name, [kit, server], manifest
 

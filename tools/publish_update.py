@@ -311,7 +311,7 @@ def publish(report: Path, *, confirm_preview: bool = False) -> None:
     manifest = json.loads(manifest_path.read_bytes())
     if manifest.get("swf_sha256") != wanted:
         raise ValueError("The built client does not target the analyzed Steam patch.")
-    for asset in (manifest, manifest["server_package"]):
+    for asset in (manifest["client_package"], manifest["server_package"]):
         path = folder / asset["asset"]
         if path.name != asset["asset"] or path.stat().st_size != asset["size"] or prepare_update.digest(path) != asset["sha256"]:
             raise ValueError("Release asset validation failed.")
@@ -330,7 +330,7 @@ def publish(report: Path, *, confirm_preview: bool = False) -> None:
                      + f"Sources: {player_release.sources_key('excalibur', manifest['server'])}\n"
                      + "Commits: " + json.dumps(current, sort_keys=True) + "\n", "utf-8")
     print("Publishing the client kit, server package and manifest...", flush=True)
-    run([gh, "release", "create", "excalibur-" + name, str(folder / manifest["asset"]),
+    run([gh, "release", "create", "excalibur-" + name, str(folder / manifest["client_package"]["asset"]),
          str(folder / manifest["server_package"]["asset"]), str(manifest_path), "--repo", repo,
          "--target", run(["git", "rev-parse", "HEAD"]), "--title", f"Excalibur for Brawlhalla {player_kit.VERSION}",
          "--notes-file", str(notes)], env=env)

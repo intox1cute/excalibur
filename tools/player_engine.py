@@ -575,6 +575,8 @@ def main(argv: list[str] | None = None) -> int:
         if a.action == "check":
             print(check(a.game))
         elif a.action == "install":
+            if "steamapps" in (part.casefold() for part in a.game.resolve().parts):
+                raise Failed("Install Excalibur in its separate game folder outside Steam.")
             minimum_app = json.loads((KIT / "kit.json").read_text(encoding="utf-8")).get("minimum_app")
             if minimum_app and os.environ.get("EXCALIBUR_APP_VERSION", "") < minimum_app:
                 raise Failed("Update the Excalibur launcher before installing or updating the game.")
