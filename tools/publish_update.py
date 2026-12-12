@@ -241,7 +241,17 @@ def install_preview(report: Path) -> None:
     receipt.write_text(json.dumps(marker), encoding="utf-8")
 
 
-def publish(report: Path) -> None:
+def verify_preview(report: Path, expected: dict, confirm_preview: bool) -> None:
+    preview = report / "Preview" / "Game"
+    installed = preview / "excalibur-preview-check.json"
+    if not installed.is_file() or json.loads(installed.read_bytes()) != expected:
+        raise ValueError("Сначала нажмите «Проверить онлайн» для текущей сборки.")
+    passed = preview / "excalibur-match-passed.json"
+    if not confirm_preview and (not passed.is_file() or json.loads(passed.read_bytes()) != expected):
+        raise ValueError("Проверьте матч и подтвердите публикацию в лаунчере.")
+
+
+def publish(report: Path, *, confirm_preview: bool = False) -> None:
     wanted, layer, server = preflight(report)
     repo = player_release.repos().get("excalibur", "")
     if len(repo.split("/")) != 2:
@@ -283,9 +293,7 @@ def publish(report: Path) -> None:
         "engine_source": player_release.engine_stamp.source_hash(ROOT), "air_pin": pins.pins()["commit"]}, wanted)
     if not marker.is_file() or json.loads(marker.read_bytes()) != expected_build:
         raise ValueError("Сборка изменилась. Соберите клиент и повторите проверку онлайн.")
-    passed = report / "Preview" / "Game" / "excalibur-match-passed.json"
-    if not passed.is_file() or json.loads(passed.read_bytes()) != expected_build:
-        raise ValueError("Нажмите «Проверить онлайн» и завершите матч до таблицы результатов в проверочной копии.")
+    verify_preview(report, expected_build, confirm_preview)
     if info.get("game") != player_kit.VERSION or info.get("engine_source") != player_release.engine_stamp.source_hash(ROOT):
         raise ValueError("The local client kit is stale. Build and test it again before publishing.")
     if info.get("server") != player_kit.default_server():
@@ -334,6 +342,7 @@ def publish(report: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path)
+    parser.add_argument("--confirm-preview", action="store_true", help="owner confirmed gameplay in the installed preview")
     parser.add_argument("--status", action="store_true", help="print source repository status without changing anything")
     parser.add_argument("--commit-reviewed", action="store_true", help="commit reviewed source changes locally; never push")
     parser.add_argument("--build-client", action="store_true", help="build the committed client for both renderers; never publish")
@@ -358,7 +367,7 @@ def main() -> int:
         else:
             if args.report is None:
                 raise ValueError("--report is required for publishing.")
-            publish(args.report.resolve(strict=True))
+            publish(args.report.resolve(strict=True), confirm_preview=args.confirm_preview)
     except (OSError, ValueError, KeyError, player_kit.KitError) as error:
         print(f"Release preparation stopped: {error}", file=sys.stderr)
         return 1
