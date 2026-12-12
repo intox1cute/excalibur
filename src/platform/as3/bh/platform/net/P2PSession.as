@@ -387,7 +387,12 @@ package bh.platform.net
          room = roomNumber;
          localId = myId;
          PrivateServer.readP2PSettings();
-         PrivateServer.readP2PSettings();
+         // The manager survives previous matches. Start this match's attack IDs
+         // together, before the first checkpoint. Rollback restores its own ID.
+         if(core.mCombatManager != null)
+         {
+            CombatManager(core.mCombatManager).var_3610 = 0;
+         }
          rollback = PrivateServer.p2pRollback;
          Smoothing.start(rollback && PrivateServer.p2pSmoothing,PrivateServer.p2pSmoothingMs);
          try

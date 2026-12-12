@@ -131,6 +131,7 @@ package bh.platform.net
          var all:uint = 2166136261;
          var parts:Array = [];
          var states:Array = [];
+         var instances:Array = [0];
          for(var i:int = 0; i < int(players.length); i++)
          {
             var keeper:Object = players[i].mSavedStates;
@@ -140,7 +141,7 @@ package bh.platform.net
             {
                return null;
             }
-            var h:uint = playerHash(players[i],bytes);
+            var h:uint = playerHash(players[i],bytes,instances);
             for(var k:int = 0; k < 4; k++)
             {
                all = uint((all ^ ((h >>> (k * 8)) & 255)) * 16777619);
@@ -177,7 +178,7 @@ package bh.platform.net
          return size;
       }
 
-      private static function playerHash(player:Object, bytes:ByteArray) : uint
+      private static function playerHash(player:Object, bytes:ByteArray, instances:Array) : uint
       {
          var len:int = int(bytes.length);
          var bot:int = player.mSpawnBot != null ? sidekickSize(bytes) : 0;
@@ -211,8 +212,23 @@ package bh.platform.net
          {
             h = uint((h ^ ((flags >>> (k * 8)) & 255)) * 16777619);
          }
-         h = fnv(h,bytes,FLAGS_AT + 4,GFX_AT);
+         // Instance numbers depend on allocation history. Compare references
+         // across the entire checkpoint, preserving zero, repeats and power IDs.
+         h = fnv(h,bytes,FLAGS_AT + 4,278);
+         h = instanceHash(h,bytes,278,instances);
+         h = fnv(h,bytes,280,GFX_AT);
          h = fnv(h,bytes,GFX_AT + 4,FIXED);
+         if(statsAt >= 0 && statsAt <= statsEnd && n > 0 && n <= 50)
+         {
+            h = fnv(h,bytes,powersAt,powersAt + 92);
+            powersAt += 92;
+            for(var j:int = 0; j < n; j++)
+            {
+               h = instanceHash(h,bytes,powersAt,instances);
+               h = fnv(h,bytes,powersAt + 2,powersAt + 4);
+               powersAt += 4;
+            }
+         }
          if(statsAt >= 0 && statsAt + STATS_FIXED == statsEnd)
          {
             h = fnv(h,bytes,powersAt,statsEnd);
@@ -238,34 +254,44 @@ package bh.platform.net
       private static const TRAIL:int = 67;
       private static const TAIL:int = 15;
 
+      private static function instanceHash(h:uint, bytes:ByteArray, pos:int, instances:Array) : uint
+      {
+         var id:int = (int(bytes[pos]) << 8) | int(bytes[pos + 1]);
+         var slot:int = instances.indexOf(id);
+         if(slot < 0)
+         {
+            slot = instances.length;
+            instances.push(id);
+         }
+         h = uint((h ^ (slot >>> 8)) * 16777619);
+         return uint((h ^ (slot & 255)) * 16777619);
+      }
+
       private static function mapsHash(bytes:ByteArray, from:int, end:int) : uint
       {
-         var sizes:Array = [16,12,8];
+         // SavedEntityState writes four length-prefixed maps in arbitrary order
+         // within each map. A null map (-1) differs from an empty one.
+         var sizes:Array = [8,12,12,8];
          var p:int = from + 16;
          var total:uint = 0;
-         for(var m:int = 0; m < 3; m++)
+         for(var m:int = 0; m < 4; m++)
          {
-            var sum:uint = 0;
-            var count:uint = 0;
-            while(true)
+            if(p + 4 > end)
             {
-               if(p >= end)
-               {
-                  return 0;
-               }
-               var flag:int = bytes[p];
-               p++;
-               if(flag == 0)
-               {
-                  break;
-               }
-               if(flag != 1 || p + int(sizes[m]) > end)
-               {
-                  return 0;
-               }
-               sum = uint(sum + fnv(2166136261,bytes,p,p + int(sizes[m])));
-               count++;
-               p += int(sizes[m]);
+               return 0;
+            }
+            var count:int = (int(bytes[p]) << 24) | (int(bytes[p + 1]) << 16) | (int(bytes[p + 2]) << 8) | int(bytes[p + 3]);
+            p += 4;
+            var size:int = int(sizes[m]);
+            if(count < -1 || count > (end - p) / size)
+            {
+               return 0;
+            }
+            var sum:uint = 0;
+            for(var i:int = 0; i < count; i++)
+            {
+               sum = uint(sum + fnv(2166136261,bytes,p,p + size));
+               p += size;
             }
             total = uint((total ^ uint(sum + count * 31 + m)) * 16777619);
          }
