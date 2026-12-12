@@ -31,12 +31,6 @@ package bh.platform.net
 
       public static var p2pDelay:uint = 16;
 
-      public static var p2pRelayOnly:Boolean = false;
-
-      public static var p2pTurn:Boolean = true;
-
-      public static var p2pTurnAlways:Boolean = false;
-
       public static var p2pSmoothing:Boolean = true;
 
       public static var p2pSmoothingMs:Number = 50;
@@ -54,9 +48,6 @@ package bh.platform.net
          p2pRollback = true;
          p2pDelaySet = true;
          p2pDelay = 16;
-         p2pRelayOnly = false;
-         p2pTurn = true;
-         p2pTurnAlways = false;
          p2pSmoothing = true;
          p2pSmoothingMs = 50;
       }

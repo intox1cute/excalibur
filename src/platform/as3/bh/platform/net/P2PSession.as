@@ -29,7 +29,6 @@ package bh.platform.net
       public static const BYE:uint = 4;
       public static const MODS:uint = 5;
       public static const HELLO_BACK:uint = 6;
-      public static const RELAY:uint = 0x10;
       public static const REGISTER:uint = 0x11;
 
       public static const GIVE_UP:int = 8000;
@@ -84,7 +83,7 @@ package bh.platform.net
             {
                continue;
             }
-            var latest:* = usesDirect(peer) ? peer.lastRtt : peer.lastRelayRtt;
+            var latest:* = peer.lastRtt;
             worst = Math.max(worst,latest != null ? int(latest) : pathRtt(peer));
          }
          return worst;
@@ -142,7 +141,7 @@ package bh.platform.net
          {
             if(!peer.gone && !usesDirect(peer))
             {
-               return peer.viaTurn ? "cloudflare" : "relay";
+               return "connecting";
             }
          }
          return "direct";
@@ -150,15 +149,11 @@ package bh.platform.net
 
       private static var registered:Boolean = false;
       public static var pipe:Object = null;
-      private static var turn:TurnClient = null;
-      private static var turnTimer:Timer = null;
-      private static var turnRoom:uint = 0;
       private static var socket:DatagramSocket;
       private static var room:uint;
       private static var localId:uint;
       private static var delay:uint;
-      private static var relayOnly:Boolean;
-      private static var relayPort:uint = 0;
+      private static var discoveryPort:uint = 0;
       private static var tokenHi:uint = 0;
       private static var tokenLo:uint = 0;
       private static var peers:Object = {};
@@ -194,7 +189,6 @@ package bh.platform.net
       private static var merged:uint = 0;
       private static var samePredicted:uint = 0;
       private static var inputBody:ByteArray = new ByteArray();
-      private static var relayBody:ByteArray = new ByteArray();
       private static var sendList:Array = [];
       private static var sendSent:Array = [];
       private static var syncedMs:Number = 0;
@@ -293,11 +287,9 @@ package bh.platform.net
             return;
          }
          stopWarm();
-         P2PChoice.warmStarts();
          PrivateServer.readP2PSettings();
          room = roomNumber;
          localId = myId;
-         relayOnly = PrivateServer.p2pRelayOnly;
          rollback = PrivateServer.p2pRollback;
          delay = rollback && !PrivateServer.p2pDelaySet ? 32 : PrivateServer.p2pDelay;
          peers = {};
@@ -315,7 +307,7 @@ package bh.platform.net
          pingTimer.start();
          var addresses:Array = sendHello(core);
          PrivateServer.log("P2P room " + room + ": match found, pinging the other players before the start (UDP " +
-            socket.localPort + ", addresses " + addresses.join(" ") + (relayOnly ? ", relay only" : "") + ")");
+            socket.localPort + ", addresses " + addresses.join(" ") + ")");
       }
 
       private static function stopWarm(keep:Boolean = false) : void
@@ -383,7 +375,6 @@ package bh.platform.net
 
       public static function begin(roomNumber:uint, myId:uint, core:Object) : void
       {
-         P2PChoice.matchStarts(roomNumber);
          end("a new match");
          var warmed:Boolean = warming && warmRoom == roomNumber && myId == localId;
          var warmPeers:Object = peers;
@@ -416,7 +407,6 @@ package bh.platform.net
          usualStep = {};
          pendingCheck = null;
          diagnosed = 0;
-         relayOnly = PrivateServer.p2pRelayOnly;
          NetTune.reset();
          tuneStarted = warmed ? warmStart : getTimer();
          peers = warmed ? warmPeers : {};
@@ -501,9 +491,8 @@ package bh.platform.net
             for each(var wp:Object in peers)
             {
                wp.heard = getTimer();
-               answered = answered || wp.samples.length + wp.relaySamples.length > 0;
-               measured.push(wp.name + " " + int(wp.samples.length) + " direct / " + int(wp.relaySamples.length) +
-                  " relay" + (wp.turnIp != null ? " / " + int(wp.turnSamples.length) + " Cloudflare" : "") + " round trips");
+               answered = answered || wp.samples.length > 0;
+               measured.push(wp.name + " " + int(wp.samples.length) + " direct round trips");
             }
             PrivateServer.log("P2P room " + room + ": pinged for " + warmedFor + " ms before the start (" +
                measured.join(", ") + ")");
@@ -518,7 +507,7 @@ package bh.platform.net
          pingTimer.start();
          var addresses:Array = sendHello(core);
          PrivateServer.log("P2P room " + room + ": " + peerCount + " remote player(s), input delay " + delay + " ms" + (PrivateServer.p2pDelaySet ? " (p2p_delay_ms in bh-server.json)" : "") + ", UDP " +
-            (pipe != null ? pipe.name : socket.localPort) + ", addresses " + addresses.join(" ") + (relayOnly ? ", relay only" : ""));
+            (pipe != null ? pipe.name : socket.localPort) + ", addresses " + addresses.join(" "));
          PrivateServer.hold(true);
       }
 
@@ -526,13 +515,12 @@ package bh.platform.net
       {
          return {"id":id,"port":0,"addresses":[],"direct":null,"directPort":0,"rtt":-1,"heard":getTimer(),
             "confirmed":0,"ack":-1,"applied":-1,"pending":[],"state":null,"gone":false,"name":"player " + id,
-            "botPending":{},"botApplied":{},"samples":[],"relaySamples":[],"preferRelay":false,"pathChosen":false,
-            "turnIp":null,"turnPort":0,"turnSamples":[],"turnChosen":false,"viaTurn":false};
+            "botPending":{},"botApplied":{},"samples":[]};
       }
 
       private static function usesDirect(peer:Object) : Boolean
       {
-         return pipe != null || peer.direct != null && !relayOnly && !peer.preferRelay;
+         return pipe != null || peer.direct != null;
       }
 
       private static const SAMPLES:int = 16;
@@ -554,237 +542,6 @@ package bh.platform.net
          }
          var sorted:Array = list.concat().sort(Array.NUMERIC);
          return int(sorted[Math.min(sorted.length - 1,int(Math.ceil(sorted.length * 0.9)) - 1)]);
-      }
-
-      private static function median(list:Array) : int
-      {
-         var sorted:Array = list.concat().sort(Array.NUMERIC);
-         return int(sorted[int(sorted.length / 2)]);
-      }
-
-      private static function choosePath(peer:Object) : void
-      {
-         if(peer.pathChosen || peer.direct == null || relayOnly || peer.samples.length < 5 || peer.relaySamples.length < 5)
-         {
-            return;
-         }
-         peer.pathChosen = true;
-         var d:int = median(peer.samples);
-         var r:int = median(peer.relaySamples);
-         peer.preferRelay = r + 10 < d;
-         PrivateServer.log("P2P room " + room + ": " + peer.name + " " + (peer.preferRelay ? "through the relay" : "direct") +
-            " (round trip " + d + " ms direct, " + r + " ms through the relay)");
-      }
-
-      private static function chooseRelay(peer:Object) : void
-      {
-         if(peer.turnChosen || peer.turnIp == null || peer.turnSamples.length < 5 ||
-            peer.relaySamples.length < 5 && peer.turnSamples.length < 10)
-         {
-            return;
-         }
-         peer.turnChosen = true;
-         var t:int = median(peer.turnSamples);
-         var r:int = peer.relaySamples.length > 0 ? median(peer.relaySamples) : -1;
-         peer.viaTurn = r < 0 || t + 10 < r || PrivateServer.p2pTurnAlways;
-         if(peer.viaTurn)
-         {
-            peer.relaySamples = peer.turnSamples.concat();
-            peer.relayRtt = peer.turnRtt;
-            peer.lastRelayRtt = peer.lastTurnRtt;
-            peer.sentRelay = peer.sentTurn;
-            peer.answeredRelay = peer.answeredTurn;
-         }
-         PrivateServer.log("P2P room " + room + ": " + peer.name + "'s relay: " + (peer.viaTurn ? "Cloudflare" : "the server's") +
-            " (round trip " + t + " ms through Cloudflare, " + (r >= 0 ? r + " ms" : "no answer") + " through the server's relay)");
-      }
-
-      private static function dropTurn(peer:Object) : void
-      {
-         if(peer.viaTurn)
-         {
-            peer.relaySamples = [];
-            peer.relayRtt = null;
-            peer.lastRelayRtt = null;
-            peer.sentRelay = peer.answeredRelay = 0;
-         }
-         peer.turnIp = null;
-         peer.turnPort = 0;
-         peer.turnSamples = [];
-         peer.turnRtt = null;
-         peer.turnChosen = false;
-         peer.viaTurn = false;
-      }
-
-      private static function sendTurn(peer:Object, body:ByteArray) : Boolean
-      {
-         return turn != null && peer.turnIp != null && turn.send(peer.turnIp,peer.turnPort,body);
-      }
-
-      private static function onTurnOffer(packet:Object) : void
-      {
-         var offerRoom:uint = packet.readUint();
-         var host:String = packet.readString();
-         var ports:Array = [];
-         var n:uint = packet.readUint();
-         for(var i:uint = 0; i < n; i++)
-         {
-            var port:int = int(packet.readUint());
-            if(ports.length < 8)
-            {
-               ports.push(port);
-            }
-         }
-         var username:String = packet.readString();
-         var credential:String = packet.readString();
-         var expires:uint = packet.readUint();
-         if(!PrivateServer.p2pTurn || pipe != null || socket == null)
-         {
-            PrivateServer.log("P2P room " + offerRoom + ": Cloudflare relay offered, not used (" + (!PrivateServer.p2pTurn ?
-               "p2p_turn false in bh-server.json" : "no UDP socket") + ")");
-            return;
-         }
-         var now:int = getTimer();
-         if(offerRoom != turnRoom && turn != null)
-         {
-            turn.retirePeers();
-         }
-         turnRoom = offerRoom;
-         if(turn != null && turn.sameLogin(host,ports,username,credential) && (turn.ready || turn.state == "allocating"))
-         {
-            if(turn.ready)
-            {
-               sendTurnAddress(offerRoom,turn.relayedIp,turn.relayedPort);
-            }
-            return;
-         }
-         if(turn != null)
-         {
-            turn.close(now);
-         }
-         var client:TurnClient = new TurnClient(function(bytes:ByteArray, ip:String, to:int):void
-         {
-            if(socket != null)
-            {
-               socket.send(bytes,0,0,ip,to);
-            }
-         },host,ports,username,credential,expires);
-         turn = client;
-         client.log = function(line:String):void
-         {
-            PrivateServer.log("P2P " + line);
-         };
-         client.onReady = function(c:TurnClient):void
-         {
-            if(turn === client)
-            {
-               sendTurnAddress(turnRoom,c.relayedIp,c.relayedPort);
-            }
-         };
-         client.onFailed = function(why:String):void
-         {
-            if(turn === client)
-            {
-               sendTurnAddress(turnRoom,"",0);
-               for each(var p:Object in peers)
-               {
-                  p.viaTurn = false;
-               }
-            }
-         };
-         client.onData = function(ip:String, from:int, data:ByteArray):void
-         {
-            if(turn === client)
-            {
-               received(data,null,0,true);
-            }
-         };
-         client.start(now);
-         if(turnTimer == null)
-         {
-            turnTimer = new Timer(100);
-            turnTimer.addEventListener(TimerEvent.TIMER,function(e:TimerEvent):void
-            {
-               if(turn != null)
-               {
-                  turn.tick(getTimer());
-               }
-            });
-            turnTimer.start();
-         }
-      }
-
-      private static function sendTurnAddress(r:uint, ip:String, port:int) : void
-      {
-         try
-         {
-            var p:NetPacket = new NetPacket(TURN_ADDRESS);
-            p.writeUint(r);
-            p.writeString(ip || "");
-            p.writeUint(port);
-            Object(GameApp.mainInstance).game.sendToServer(p);
-            p.DestroyPacket();
-         }
-         catch(e:Error)
-         {
-            PrivateServer.log("P2P: could not send the Cloudflare relay address: " + e.message);
-         }
-      }
-
-      private static function onTurnPeers(packet:Object) : void
-      {
-         var peersRoom:uint = packet.readUint();
-         var n:uint = packet.readUint();
-         var listed:Object = {};
-         var now:int = getTimer();
-         var got:Array = [];
-         for(var i:uint = 0; i < n; i++)
-         {
-            var id:uint = packet.readUint();
-            var ip:String = packet.readString();
-            var port:int = int(packet.readUint());
-            if(peersRoom != room || id == localId || turn == null)
-            {
-               continue;
-            }
-            listed[id] = true;
-            var peer:Object = peers[id];
-            if(peer == null)
-            {
-               peer = peers[id] = newPeer(id);
-               peerCount++;
-            }
-            if(peer.turnIp != ip || int(peer.turnPort) != port)
-            {
-               if(peer.turnIp != null)
-               {
-                  turn.retirePeer(peer.turnIp,peer.turnPort);
-               }
-               dropTurn(peer);
-               peer.turnIp = ip;
-               peer.turnPort = port;
-            }
-            turn.addPeer(ip,port,now);
-            got.push(peer.name);
-         }
-         if(peersRoom != room || turn == null)
-         {
-            return;
-         }
-         for(var pid:String in peers)
-         {
-            var gone:Object = peers[pid];
-            if(!listed[pid] && gone.turnIp != null)
-            {
-               turn.retirePeer(gone.turnIp,gone.turnPort);
-               dropTurn(gone);
-               PrivateServer.log("P2P room " + room + ": " + gone.name + " has no Cloudflare relay address now");
-            }
-         }
-         if(got.length > 0)
-         {
-            PrivateServer.log("P2P room " + room + ": Cloudflare relay addresses of " + got.join(", "));
-         }
       }
 
       private static function end(why:String, abrupt:Boolean = true) : void
@@ -819,9 +576,7 @@ package bh.platform.net
          for each(peer in peers)
          {
             paths.push(peer.name + ": " + (usesDirect(peer) ? "direct " + peer.direct + ":" + peer.directPort :
-               (peer.viaTurn ? "Cloudflare relay" : "relay") +
-               (peer.relayRtt != null ? ", " + peer.relayRtt + " ms best round trip through it" : "")) +
-               (!peer.viaTurn && peer.turnRtt != null ? ", " + peer.turnRtt + " ms best through Cloudflare" : "") +
+               "direct unavailable") +
                (peer.rtt >= 0 ? ", " + peer.rtt + " ms best round trip" : ""));
          }
          PrivateServer.log("P2P room " + room + " ended (" + why + "): " + (rollback ? "rollback, " + rollbacks + " rollbacks (" + merged + " late inputs merged into a later one, " + samePredicted + " late but as predicted, " +
@@ -874,21 +629,6 @@ package bh.platform.net
       {
          if(packet != null && (packet.type == TURN_OFFER || packet.type == TURN_PEERS))
          {
-            try
-            {
-               if(packet.type == TURN_OFFER)
-               {
-                  onTurnOffer(packet);
-               }
-               else
-               {
-                  onTurnPeers(packet);
-               }
-            }
-            catch(e0:Error)
-            {
-               PrivateServer.log("P2P: could not read " + packet.type + ": " + e0.message);
-            }
             return true;
          }
          if(packet == null || packet.type != P2P_PEERS)
@@ -897,7 +637,7 @@ package bh.platform.net
          }
          try
          {
-            relayPort = packet.readUint();
+            discoveryPort = packet.readUint();
             tokenHi = packet.readUint();
             tokenLo = packet.readUint();
             var n:uint = packet.readUint();
@@ -922,12 +662,14 @@ package bh.platform.net
                   peer.direct = null;
                   peer.directPort = 0;
                   peer.rtt = -1;
+                  peer.heard = getTimer();
+                  peer.samples = [];
                }
                peer.port = port;
                peer.addresses = addresses;
             }
             lastRegister = 0;
-            PrivateServer.log("P2P room " + room + ": addresses of " + n + " player(s), relay on UDP " + relayPort);
+            PrivateServer.log("P2P room " + room + ": addresses of " + n + " player(s), UDP discovery on port " + discoveryPort);
 
          }
          catch(e:Error)
@@ -951,6 +693,16 @@ package bh.platform.net
          }
          lastFrameAt = now;
          core.mInputDelay = delay;
+         for each(var candidate:Object in peers)
+         {
+            if(!candidate.gone && !usesDirect(candidate) && now - int(candidate.heard) > GIVE_UP && PeerTraining.inMatch())
+            {
+               end("direct UDP unavailable");
+               PeerTraining.leaveMatch();
+               Modal.show(LOST_TITLE,"Could not connect directly to " + candidate.name + ". Check UDP, NAT and firewall settings.");
+               return;
+            }
+         }
          if(rollback && !timeStarted)
          {
             core.mServerTimeThisTick = 0;
@@ -1892,7 +1644,7 @@ package bh.platform.net
          return b;
       }
 
-      private static function sendTo(peer:Object, body:ByteArray, viaRelay:Boolean = false) : void
+      private static function sendTo(peer:Object, body:ByteArray) : void
       {
          if(pipe != null)
          {
@@ -1912,25 +1664,9 @@ package bh.platform.net
          }
          try
          {
-            if(usesDirect(peer) && !viaRelay)
+            if(usesDirect(peer))
             {
                socket.send(body,0,0,peer.direct,peer.directPort);
-            }
-            else if(peer.viaTurn && sendTurn(peer,body))
-            {
-            }
-            else if(relayPort != 0)
-            {
-               var wrapped:ByteArray = relayBody;
-               wrapped.length = 0;
-               wrapped.endian = Endian.BIG_ENDIAN;
-               wrapped.writeShort(MAGIC);
-               wrapped.writeByte(RELAY);
-               wrapped.writeUnsignedInt(tokenHi);
-               wrapped.writeUnsignedInt(tokenLo);
-               wrapped.writeUnsignedInt(peer.id);
-               wrapped.writeBytes(body);
-               socket.send(wrapped,0,0,relayHost(),relayPort);
             }
             else
             {
@@ -1945,7 +1681,7 @@ package bh.platform.net
 
       private static function sendRegister() : void
       {
-         if(socket == null || relayPort == 0)
+         if(socket == null || discoveryPort == 0)
          {
             return;
          }
@@ -1956,25 +1692,25 @@ package bh.platform.net
             b.writeByte(REGISTER);
             b.writeUnsignedInt(tokenHi);
             b.writeUnsignedInt(tokenLo);
-            socket.send(b,0,0,relayHost(),relayPort);
+            socket.send(b,0,0,discoveryHost(),discoveryPort);
          }
          catch(e:Error)
          {
          }
       }
 
-      private static function relayHost() : String
+      private static function discoveryHost() : String
       {
          return PrivateServer.host == "localhost" ? "127.0.0.1" : PrivateServer.host;
       }
 
-      private static function fromRelay(address:String, port:int) : Boolean
+      private static function fromServer(address:String, port:int) : Boolean
       {
-         if(relayPort == 0 || port != int(relayPort))
+         if(discoveryPort == 0 || port != int(discoveryPort))
          {
             return false;
          }
-         var host:String = relayHost();
+         var host:String = discoveryHost();
          return address == host || !/^[0-9.]+$|:/.test(host);
       }
 
@@ -1999,11 +1735,7 @@ package bh.platform.net
          if(now - lastPing >= 250)
          {
             lastPing = now;
-            if(!relayOnly)
-            {
-               pingCandidates(now);
-            }
-            pingRelayed(now);
+            pingCandidates(now);
          }
          if(warming)
          {
@@ -2035,18 +1767,14 @@ package bh.platform.net
          }
          var worst:Object = null;
          var ready:Boolean = true;
-         var direct:Boolean = false;
-         var relayed:Boolean = false;
          for each(var peer:Object in peers)
          {
             if(peer.gone)
             {
                continue;
             }
-            var viaDirect:Boolean = usesDirect(peer);
-            var m:Object = viaDirect ? NetTune.measure(peer.samples,int(peer.sentDirect || 0),int(peer.answeredDirect || 0)) :
-               NetTune.measure(peer.relaySamples,int(peer.sentRelay || 0),int(peer.answeredRelay || 0));
-            if(m == null || m.samples < NetTune.TUNE_SAMPLES || (peer.direct != null && !relayOnly && !peer.pathChosen))
+            var m:Object = NetTune.measure(peer.samples,int(peer.sentDirect || 0),int(peer.answeredDirect || 0));
+            if(m == null || m.samples < NetTune.TUNE_SAMPLES)
             {
                ready = false;
             }
@@ -2054,8 +1782,6 @@ package bh.platform.net
             {
                worst = m;
             }
-            direct = direct || viaDirect;
-            relayed = relayed || !viaDirect;
          }
          var late:Boolean = now - tuneStarted >= NetTune.TUNE_MS;
          if(worst == null || (!ready && !late))
@@ -2085,15 +1811,7 @@ package bh.platform.net
             NetTune.smoothingMs = uint(Math.max(NetTune.smoothingMs,NetTune.smoothingFor(worst)));
             Smoothing.setMs(NetTune.smoothingMs);
          }
-         var relayName:String = "the relay";
-         for each(peer in peers)
-         {
-            if(!peer.gone && !usesDirect(peer) && peer.viaTurn)
-            {
-               relayName = "Cloudflare's relay";
-            }
-         }
-         var path:String = direct && relayed ? "direct and through " + relayName : (direct ? "direct" : "through " + relayName);
+         var path:String = "direct";
          var text:Array = NetTune.describe(worst,path,delay,fixed,rollback,smoothing,NetTune.smoothingMs);
          PrivateServer.log("P2P room " + room + ": network settings for the match: " + text.join("; ") + " (" + worst.samples +
             " round trips, 90th percentile " + worst.p90 + " ms)");
@@ -2112,29 +1830,6 @@ package bh.platform.net
          NetTune.update(2,"Rollback on, smoothing " + wanted + " ms (matched to " + peer.name + ")");
       }
 
-      private static function pingRelayed(now:int) : void
-      {
-         for each(var peer:Object in peers)
-         {
-            if(peer.gone || (usesDirect(peer) && peer.pathChosen) || now - int(peer.relayPinged || 0) < NetTune.interval)
-            {
-               continue;
-            }
-            peer.relayPinged = now;
-            var b:ByteArray = datagram(PING);
-            b.writeUnsignedInt(uint(now));
-            b.writeShort(delay);
-            b.writeShort(NetTune.smoothingMs);
-            sendTo(peer,b,true);
-            peer.sentRelay = int(peer.sentRelay || 0) + 1;
-            if(!peer.turnChosen && sendTurn(peer,b))
-            {
-               peer.sentTurn = int(peer.sentTurn || 0) + 1;
-            }
-            choosePath(peer);
-            chooseRelay(peer);
-         }
-      }
 
       private static function bestRtt(peer:Object) : int
       {
@@ -2142,23 +1837,7 @@ package bh.platform.net
          {
             return int(peer.rtt);
          }
-         return peer.relayRtt != null ? int(peer.relayRtt) : -1;
-      }
-
-      public static function relayPingOf(id:uint) : int
-      {
-         var peer:Object = peers != null ? peers[id] : null;
-         if(peer == null)
-         {
-            return -1;
-         }
-         var planned:int = planRtt(peer.relaySamples);
-         var viaTurn:int = peer.turnChosen ? -1 : planRtt(peer.turnSamples);
-         if(viaTurn >= 0 && (planned < 0 || viaTurn < planned))
-         {
-            return viaTurn;
-         }
-         return planned >= 0 ? planned : (peer.relayRtt != null ? int(peer.relayRtt) : -1);
+         return -1;
       }
 
       private static function pathRtt(peer:Object) : int
@@ -2168,8 +1847,7 @@ package bh.platform.net
             var planned:int = planRtt(peer.samples);
             return planned >= 0 ? planned : int(peer.rtt);
          }
-         planned = planRtt(peer.relaySamples);
-         return planned >= 0 ? planned : (peer.relayRtt != null ? int(peer.relayRtt) : -1);
+         return -1;
       }
 
       private static function agreeDelay(peer:Object, wanted:uint) : void
@@ -2276,10 +1954,6 @@ package bh.platform.net
 
       private static function onDatagram(e:DatagramSocketDataEvent) : void
       {
-         if(turn != null && turn.owns(e.srcAddress,e.srcPort) && turn.received(e.data,e.srcAddress,e.srcPort,getTimer()))
-         {
-            return;
-         }
          received(e.data,e.srcAddress,e.srcPort);
       }
 
@@ -2288,7 +1962,7 @@ package bh.platform.net
          received(b,null,0);
       }
 
-      private static function received(b:ByteArray, srcAddress:String, srcPort:int, viaTurn:Boolean = false) : void
+      private static function received(b:ByteArray, srcAddress:String, srcPort:int) : void
       {
          try
          {
@@ -2304,13 +1978,19 @@ package bh.platform.net
             var fromRoom:uint = b.readUnsignedInt();
             var from:uint = b.readUnsignedInt();
             var peer:Object = peers[from];
-            if(fromRoom != room || peer == null)
+            if(fromRoom != room || peer == null || (pipe == null && fromServer(srcAddress,srcPort)))
             {
                return;
             }
             receivedCount++;
-            peer.heard = getTimer();
-            var viaRelay:Boolean = !viaTurn && fromRelay(srcAddress,srcPort);
+            if(pipe != null || (peer.direct == srcAddress && peer.directPort == srcPort))
+            {
+               peer.heard = getTimer();
+            }
+            else if(type != PING && type != PONG)
+            {
+               return;
+            }
             if(type == PING)
             {
                var pong:ByteArray = datagram(PONG);
@@ -2323,72 +2003,28 @@ package bh.platform.net
                {
                   agreeSmoothing(peer,b.readUnsignedShort());
                }
-               if(viaTurn)
-               {
-                  if(!sendTurn(peer,pong))
-                  {
-                     sendTo(peer,pong,true);
-                  }
-               }
-               else if(viaRelay)
-               {
-                  sendTo(peer,pong,true);
-               }
-               else if(pipe != null)
+               if(pipe != null)
                {
                   sendTo(peer,pong);
                }
-               else if(!relayOnly)
+               else
                {
                   socket.send(pong,0,0,srcAddress,srcPort);
                }
             }
-            else if(type == PONG && viaTurn)
-            {
-               var turned:int = int(uint(getTimer()) - b.readUnsignedInt());
-               if(turned >= 0)
-               {
-                  peer.lastTurnRtt = turned;
-                  addSample(peer.turnSamples,turned);
-                  peer.answeredTurn = int(peer.answeredTurn || 0) + 1;
-                  if(peer.turnRtt == null || turned < int(peer.turnRtt))
-                  {
-                     peer.turnRtt = turned;
-                  }
-                  if(peer.viaTurn)
-                  {
-                     peer.lastRelayRtt = turned;
-                     addSample(peer.relaySamples,turned);
-                     peer.answeredRelay = int(peer.answeredRelay || 0) + 1;
-                     if(peer.relayRtt == null || turned < int(peer.relayRtt))
-                     {
-                        peer.relayRtt = turned;
-                     }
-                  }
-               }
-               chooseRelay(peer);
-            }
-            else if(type == PONG && viaRelay)
-            {
-               var relayed:int = int(uint(getTimer()) - b.readUnsignedInt());
-               if(relayed >= 0)
-               {
-                  peer.lastRelayRtt = relayed;
-                  addSample(peer.relaySamples,relayed);
-                  peer.answeredRelay = int(peer.answeredRelay || 0) + 1;
-               }
-               if(relayed >= 0 && (peer.relayRtt == null || relayed < int(peer.relayRtt)))
-               {
-                  peer.relayRtt = relayed;
-               }
-            }
-            else if(type == PONG && !relayOnly)
+            else if(type == PONG)
             {
                var rtt:int = int(uint(getTimer()) - b.readUnsignedInt());
+               if(rtt < 0 || rtt > GIVE_UP || (pipe == null && peer.direct != null &&
+                  (peer.direct != srcAddress || peer.directPort != srcPort)))
+               {
+                  return;
+               }
                if(peer.direct == null && pipe == null)
                {
                   peer.direct = srcAddress;
                   peer.directPort = srcPort;
+                  peer.heard = getTimer();
                   PrivateServer.log("P2P room " + room + ": direct path to " + peer.name + " at " + srcAddress + ":" +
                      srcPort);
                }
@@ -2397,7 +2033,6 @@ package bh.platform.net
                   peer.lastRtt = rtt;
                   addSample(peer.samples,rtt);
                   peer.answeredDirect = int(peer.answeredDirect || 0) + 1;
-                  choosePath(peer);
                   if(peer.rtt < 0 || rtt < int(peer.rtt))
                   {
                      peer.rtt = rtt;
